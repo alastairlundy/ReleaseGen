@@ -2,13 +2,19 @@
 Notable changes to ReleaseGen, newest first. Package versions come from the static
 `<Version>` property in each packable `.csproj`, bumped by hand before each release (see AGENTS.md). Git tags do not drive them.
 
-## Unreleased
+## 0.5.0 - Unreleased
 
 ### Added
 - **`net11.0` target**: `ReleaseGenLib`, the ReleaseGen CLI, and the test suite now multi-target `net10.0;net11.0`, so both flavors are built and tested. The library is not published directly — the `ReleaseGen` CLI tool package is the only published artefact, and it now ships both `tools/net10.0` and `tools/net11.0` assets.
 
 ### Changed
 - `Microsoft.Build` is versioned per TFM in `src/Directory.Packages.props`: 18.9.6 on `net10.0` — the newest published net10.0 build, since from 18.10.1 the package ships only `net11.0` + `net472` assets — and 18.12.2 on `net11.0`.
+- CI and publish workflows now install both the .NET 10 and .NET 11 SDKs (`10.0.x` and `11.0.x`): SDK 11 is needed to build the `net11.0` target, and both runtimes are needed to run the test suite on both TFMs. Contributors need both SDKs to build from source, while consumers of the tool need either one. `CONTRIBUTING.md`, `AGENTS.md`, the pull request template, and the README install section were updated from the old "net10.0 only" and single-pin wording.
+- Documentation: applied an unslop pass across all Markdown files (issue templates, `AGENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `GLOSSARY.md`, `README.md`, `docs/`, and the migration skill), removing filler and AI-style phrasing while preserving meaning, code blocks, quoted text, and identifiers.
+- Repository: pinned `actions/checkout` and `actions/setup-dotnet` to full-length commit SHAs with version-tag comments in `ci.yml` and `publish.yml`, resolving OpenSSF Scorecard Pinned-Dependencies alerts.
+
+### Fixed
+- **`init` manifest string escaping**: `InitCommand.Json` now quotes and escapes manifest string literals through a source-generated `CliJsonContext` (`JsonTypeInfo<string>`) instead of the reflection-based `JsonSerializer.Serialize`, which carries `RequiresUnreferencedCode` and raised IL2026, breaking the trimming path. The generated context keeps the trim/AOT path open and produces the same escaped output. The remaining IL2104 warning from `Microsoft.Build.Locator` is external and still blocks a fully trimmed publish at runtime.
 
 ## 0.4.1 - 2026-11-23
 
