@@ -6,7 +6,7 @@ The root configuration file that drives every stage of a ReleaseGen run.
 
 ## Stage
 
-One named phase of a ReleaseGen run, such as build, test, package, or publish.
+One named phase of a ReleaseGen run, such as build, test, packaging, or publish.
 
 ## Chained run
 
@@ -48,3 +48,19 @@ What a target's package output is: a `nupkg` library package or a dotnet tool pa
 ## Duplicate push
 
 A push that the package source declares as an already-present package id and version; the source is the judge of duplicates and ReleaseGen performs no pre-check.
+
+## Stage timeout
+
+The bound on how long a Stage's child process may run before ReleaseGen ends it. Resolved per Stage from a command-line override, the Manifest, or the default (specified in code), in precedence order.
+
+## Timeout override
+
+A command-line argument that sets a Stage's timeout, taking precedence over the Manifest and the default (specified in code).
+
+## Timeout default
+
+The per-Stage default (specified in code) used when neither the override nor the Manifest specifies one.
+
+## Packaging stage
+
+The Stage that produces a target's package artifacts, a `nupkg` library package or a dotnet tool package, by spawning the pack command once per target. Distinct from the build Stage's archive creation, which packages release binaries into an archive format. The package command runs the packaging Stage.
