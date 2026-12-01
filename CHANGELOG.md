@@ -13,6 +13,7 @@ Notable changes to ReleaseGen, newest first. Package versions come from the stat
 - Repository: pinned `actions/checkout` and `actions/setup-dotnet` to full-length commit SHAs with version-tag comments in `ci.yml` and `publish.yml`, resolving OpenSSF Scorecard Pinned-Dependencies alerts.
 
 ### Fixed
+- **Stage command timeout**: every spawned Stage child now runs under a 5-minute timeout instead of CliInvoke's 2-minute `ProcessExitConfiguration.Default`. A build, test, pack, or push command that ran longer than 2 minutes was killed by the library default. `PlannedCommandRunner` exposes the new policy as `StopgapExitConfiguration`, and the build Stage's buffered-output configuration derives from it, so the 2-minute value cannot return through a derivation. The 5-minute timeout is a stopgap; the deliberate per-Stage timeout policy is tracked in issue #16.
 - **`init` manifest string escaping**: `InitCommand.Json` now quotes and escapes manifest string literals through a source-generated `CliJsonContext` (`JsonTypeInfo<string>`) instead of the reflection-based `JsonSerializer.Serialize`, which carries `RequiresUnreferencedCode` and raised IL2026, breaking the trimming path. The generated context keeps the trim/AOT path open and produces the same escaped output. The remaining IL2104 warning from `Microsoft.Build.Locator` is external and still blocks a fully trimmed publish at runtime.
 
 ## 0.4.1 - 2026-11-23
