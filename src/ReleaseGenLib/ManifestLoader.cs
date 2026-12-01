@@ -32,6 +32,25 @@ public sealed class ManifestLoader : IManifestLoader
     public const string ManifestFileName = "releasegen.json";
 
     /// <summary>
+    /// The largest Stage timeout the Manifest may declare, in whole seconds.
+    /// </summary>
+    private const int MaxStageTimeoutSeconds = 43200;
+
+    /// <summary>
+    /// Advisory thresholds: a declared Stage timeout under this many seconds, or at or above
+    /// the larger one, produces a warning but never blocks the run.
+    /// </summary>
+    private const int LowStageTimeoutWarningThresholdSeconds = 60;
+    private const int HighStageTimeoutWarningThresholdSeconds = 3600;
+
+    /// <summary>
+    /// Sink for advisory Manifest validation warnings, one message per call. A null sink
+    /// simply swallows them; warnings are advisory and never fail the load. Callers that want
+    /// to observe them set this before loading.
+    /// </summary>
+    public Action<string>? WarningSink { get; set; }
+
+    /// <summary>
     /// Loads the manifest: an explicit path argument wins over discovery.
     /// </summary>
     /// <param name="explicitManifestPath">
@@ -133,14 +152,17 @@ public sealed class ManifestLoader : IManifestLoader
     /// every declared archive format is known and appears at most once, a declared tar.xz
     /// format still leaves a usable format for every declared Windows-class or portable rid, a
     /// declared executables kind agrees with the evaluated OutputType, and a declared
-    /// tool-package kind agrees with the expanded PackAsTool property.
+    /// tool-package kind agrees with the expanded PackAsTool property. Every declared Stage
+    /// timeout must fall within the cap; risky-but-legal values only emit advisory warnings.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <param name="manifestFile">The manifest file, for resolving the targets' relative project paths.</param>
-    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, the tar.xz declaration conflicts with the declared rids, or a kind cross-check fails.</exception>
+    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, the tar.xz declaration conflicts with the declared rids, a declared Stage timeout is out of range, or a kind cross-check fails.</exception>
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
+
+        ValidateStageTimeouts(manifest);
 
         string baseDirectory = manifestFile.DirectoryName ?? Environment.CurrentDirectory;
 
@@ -197,6 +219,68 @@ public sealed class ManifestLoader : IManifestLoader
             }
         }
     }
+
+    /// <summary>
+    /// Validates every Stage timeout declared by the Manifest. An absent key leaves the
+    /// Stage's timeout to the resolver; a declared value must be between 0 and the cap.
+    /// The Test gate is untouched: a timed-out test Stage stays a failed test Stage, and
+    /// these warnings are advisory only.
+    /// </summary>
+    /// <param name="manifest">The parsed manifest whose section timeouts are checked.</param>
+    /// <exception cref="ManifestException">A Stage timeout is negative or above the cap.</exception>
+    private void ValidateStageTimeouts(Manifest manifest)
+    {
+        ValidateStageTimeout("build", manifest.Build.Timeout);
+
+        if (manifest.Test is not null)
+        {
+            ValidateStageTimeout("test", manifest.Test.Timeout);
+        }
+
+        ValidateStageTimeout("packaging", manifest.Packaging.Timeout);
+        ValidateStageTimeout("publish", manifest.Publish.Timeout);
+    }
+
+    /// <summary>
+    /// Checks one Stage timeout: a negative value or one above the cap fails naming the
+    /// section and value; 0, values under 60, and values at or above 3600 warn through the
+    /// warning sink without blocking the load.
+    /// </summary>
+    /// <param name="section">The manifest section naming the Stage, used in messages.</param>
+    /// <param name="timeout">The declared timeout in seconds, or null when absent.</param>
+    /// <exception cref="ManifestException">The timeout is negative or above the cap.</exception>
+    private void ValidateStageTimeout(string section, int? timeout)
+    {
+        if (timeout is not int seconds)
+        {
+            return;
+        }
+
+        if (seconds < 0 || seconds > MaxStageTimeoutSeconds)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the '{section}' section declares 'timeout' of {seconds} seconds, which is outside the allowed 0 through {MaxStageTimeoutSeconds} range.");
+        }
+
+        if (seconds == 0)
+        {
+            Warn($"Manifest validation warning: the '{section}' section sets 'timeout' to 0, leaving that Stage's children unbounded.");
+        }
+        else if (seconds < LowStageTimeoutWarningThresholdSeconds)
+        {
+            Warn($"Manifest validation warning: the '{section}' section sets 'timeout' to {seconds} seconds, under the {LowStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
+        }
+        else if (seconds >= HighStageTimeoutWarningThresholdSeconds)
+        {
+            Warn($"Manifest validation warning: the '{section}' section sets 'timeout' to {seconds} seconds, at or above the {HighStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
+        }
+    }
+
+    /// <summary>
+    /// Emits one advisory warning to the warning sink, if one was set.
+    /// </summary>
+    /// <param name="message">The warning message.</param>
+    private void Warn(string message) => WarningSink?.Invoke(message);
 
     /// <summary>
     /// A target declaring tar.xz as its only archive format while the manifest declares
