@@ -24,10 +24,22 @@ public sealed class PlannedCommandRunner
     }
 
     /// <summary>
-    /// The buffered-output policy each executed process runs under. The default suits every
-    /// stage; the build stage raises it so long publishes do not truncate warnings.
+    /// The stopgap Stage-child exit configuration until the deliberate per-Stage
+    /// timeout policy lands (issue #16): a 5-minute timeout instead of CliInvoke's
+    /// 2-minute <see cref="ProcessExitConfiguration.Default"/> default. Configurations
+    /// that derive from this must derive from this field,
+    /// not from <see cref="ProcessExitConfiguration.Default"/>, or the Stage keeps
+    /// the 2-minute timeout.
     /// </summary>
-    public ProcessExitConfiguration ExitConfiguration { get; set; } = ProcessExitConfiguration.Default;
+    public static readonly ProcessExitConfiguration StopgapExitConfiguration =
+        new(ProcessTimeoutPolicy.FromTimeSpan(TimeSpan.FromMinutes(5)));
+
+    /// <summary>
+    /// The buffered-output policy each executed process runs under. The stopgap
+    /// <see cref="StopgapExitConfiguration"/> suits every stage; the build stage raises
+    /// its buffer so long publishes do not truncate warnings.
+    /// </summary>
+    public ProcessExitConfiguration ExitConfiguration { get; set; } = StopgapExitConfiguration;
 
     /// <summary>
     /// Runs <paramref name="command"/> per <paramref name="mode"/>: under

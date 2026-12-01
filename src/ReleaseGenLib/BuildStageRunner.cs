@@ -58,7 +58,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
         _plannedCommandRunner = new PlannedCommandRunner(processInvoker)
         {
             ExitConfiguration = ProcessExitConfiguration.WithMaxBufferedOutputBytes(
-                ProcessExitConfiguration.Default, MaxBufferedOutputBytes),
+                PlannedCommandRunner.StopgapExitConfiguration, MaxBufferedOutputBytes),
         };
     }
 
