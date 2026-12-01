@@ -23,4 +23,12 @@ public sealed class ManifestPublishSection
     [JsonPropertyName("skipDuplicates")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? SkipDuplicates { get; set; }
+
+    /// <summary>
+    /// The publish Stage's timeout in whole seconds, applied to each individual push
+    /// child. Tri-state: absent means the Manifest does not override, <c>0</c> means no
+    /// bound and produces a warning, and 1 through 43200 is a bound in seconds.
+    /// </summary>
+    [JsonPropertyName("timeout")]
+    public int? Timeout { get; set; }
 }

@@ -3,10 +3,11 @@ namespace ReleaseGenLib.Models;
 using System.Text.Json.Serialization;
 
 /// <summary>
-/// The root manifest: exactly one per repository, driving every stage.
-/// The file is <c>releasegen.json</c>, parsed with System.Text.Json; unknown fields fail
-/// parse with an error naming the field. No manifest key ever holds a secret or a key
-/// reference: the model has no key-bearing fields, and strict parsing rejects anything else.
+/// The root manifest: exactly one per repository, driving the build, test, packaging,
+/// and publish stages. The file is <c>releasegen.json</c>, parsed with System.Text.Json;
+/// unknown fields fail parse with an error naming the field. No manifest key ever holds a
+/// secret or a key reference: the model has no key-bearing fields, and strict parsing
+/// rejects anything else.
 /// </summary>
 public sealed class Manifest
 {
@@ -34,4 +35,11 @@ public sealed class Manifest
     /// </summary>
     [JsonPropertyName("publish")]
     public ManifestPublishSection Publish { get; set; } = new();
+
+    /// <summary>
+    /// The packaging section: the packaging Stage's timeout, covering every target's
+    /// pack child.
+    /// </summary>
+    [JsonPropertyName("packaging")]
+    public ManifestPackagingSection Packaging { get; set; } = new();
 }
