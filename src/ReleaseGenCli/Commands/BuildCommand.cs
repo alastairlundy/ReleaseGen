@@ -126,6 +126,7 @@ public sealed class BuildCommand : Command
                     Manifest = manifest,
                     ManifestDirectory = manifestFile.Directory ?? new DirectoryInfo(Environment.CurrentDirectory),
                     Preset = preset,
+                    ManifestTimeoutSeconds = manifest.Build.Timeout,
                     RuntimeIdentifierSubset = ridSubset,
                     OutputRoot = new DirectoryInfo(Path.Combine(Environment.CurrentDirectory, "release")),
                     WriteLine = RouteStdoutLine,

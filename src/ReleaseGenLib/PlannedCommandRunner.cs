@@ -24,22 +24,24 @@ public sealed class PlannedCommandRunner
     }
 
     /// <summary>
-    /// The stopgap Stage-child exit configuration until the deliberate per-Stage
-    /// timeout policy lands (issue #16): a 5-minute timeout instead of CliInvoke's
-    /// 2-minute <see cref="ProcessExitConfiguration.Default"/> default. Configurations
-    /// that derive from this must derive from this field,
-    /// not from <see cref="ProcessExitConfiguration.Default"/>, or the Stage keeps
-    /// the 2-minute timeout.
+    /// The exit configuration this Stage's executed records run under: the Stage's resolved
+    /// timeout policy plus any buffered-output cap. Set per Stage by the caller from
+    /// <see cref="StageTimeoutResolver"/> before any record runs. The runner ships no
+    /// library or stopgap default of its own, so no Stage can inherit another Stage's bound
+    /// or a library-wide fallback by omission; the caller must supply one.
     /// </summary>
-    public static readonly ProcessExitConfiguration StopgapExitConfiguration =
-        new(ProcessTimeoutPolicy.FromTimeSpan(TimeSpan.FromMinutes(5)));
+    public ProcessExitConfiguration ExitConfiguration { get; set; } = null!;
 
     /// <summary>
-    /// The buffered-output policy each executed process runs under. The stopgap
-    /// <see cref="StopgapExitConfiguration"/> suits every stage; the build stage raises
-    /// its buffer so long publishes do not truncate warnings.
+    /// The resolved timeout line the plan prints for this record's Stage: the bound in whole
+    /// seconds, or <c>none</c> when the resolved policy is
+    /// <see cref="ProcessTimeoutPolicy.None"/>. Both modes print it, so a reader sees each
+    /// Stage's bound before any child process runs.
     /// </summary>
-    public ProcessExitConfiguration ExitConfiguration { get; set; } = StopgapExitConfiguration;
+    private string TimeoutLine =>
+        ExitConfiguration.TimeoutPolicy.Enabled
+            ? $"timeout: {(int)ExitConfiguration.TimeoutPolicy.TimeoutThreshold.TotalSeconds}s"
+            : "timeout: none";
 
     /// <summary>
     /// Runs <paramref name="command"/> per <paramref name="mode"/>: under
@@ -51,7 +53,7 @@ public sealed class PlannedCommandRunner
     /// </summary>
     /// <param name="command">The planned work item, built by the stage identically in every mode.</param>
     /// <param name="mode">The runner's decision for this item.</param>
-    /// <param name="writeLine">Sink for the printed command line and artifact lines, in both modes; null swallows them.</param>
+    /// <param name="writeLine">Sink for the printed command line, artifact lines, and the Stage's resolved timeout line, in both modes; null swallows them.</param>
     /// <param name="cancellationToken">The stage's cancellation token.</param>
     /// <param name="diagnosisSink">
     /// Receives the record's diagnosis line after a verified execution. Null keeps diagnoses
@@ -80,6 +82,10 @@ public sealed class PlannedCommandRunner
         {
             writeLine?.Invoke($"  artifact: {artifact}");
         }
+
+        // The Stage's resolved bound prints in both modes too, so a reader sees each
+        // Stage's timeout before any child process runs - not only after one has fired.
+        writeLine?.Invoke(TimeoutLine);
 
         if (mode == StageRunMode.DryRun)
         {

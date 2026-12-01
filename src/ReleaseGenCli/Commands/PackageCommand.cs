@@ -76,7 +76,15 @@ public sealed class PackageCommand : Command
 
                 
                 DirectoryInfo outputRoot = new(Path.Combine(Environment.CurrentDirectory, "release", "packages"));
-                PackageKindRunner packageCommandRunner = new(processInvoker);
+
+                // The packaging Stage's bound comes from the resolver - the Manifest's declared
+                // value over the packaging default - before any pack record is planned.
+                PackageKindRunner packageCommandRunner = new(
+                    processInvoker,
+                    StageTimeoutResolver.Resolve(
+                        StageTimeoutResolver.StageKind.Packaging,
+                        manifest.Packaging.Timeout,
+                        overrideTimeoutSeconds: null));
 
                 int producedCount = 0;
                 List<string> producedKinds = [];

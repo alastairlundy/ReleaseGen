@@ -53,7 +53,10 @@ public sealed class PublishCommand : Command
 {
     private readonly IManifestLoader _manifestLoader;
     private readonly IProcessInvoker _processInvoker;
-    private readonly PlannedCommandRunner _plannedCommandRunner;
+
+    // Assigned in the action, once the Manifest is loaded and the publish Stage's timeout
+    // can be resolved; no push or plan is built before that point.
+    private PlannedCommandRunner _plannedCommandRunner = null!;
 
     /// <summary>
     /// The environment-variable channel for the API key, consulted when the
@@ -78,7 +81,6 @@ public sealed class PublishCommand : Command
     {
         _manifestLoader = manifestLoader;
         _processInvoker = processInvoker;
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker);
         Option<string?> apiKeyOption = new("--api-key")
         {
             Description =
@@ -116,6 +118,17 @@ public sealed class PublishCommand : Command
             {
                 FileInfo manifestFile = manifestLoader.FindManifestFile(new DirectoryInfo(Environment.CurrentDirectory));
                 Manifest manifest = manifestLoader.LoadFromFile(manifestFile);
+
+                // The runner's bound is the publish Stage's resolved timeout - the Manifest's
+                // declared value over the publish default - so both the dry-run plan and every
+                // executed push run under the one configuration the resolver produced.
+                _plannedCommandRunner = new PlannedCommandRunner(_processInvoker)
+                {
+                    ExitConfiguration = StageTimeoutResolver.Resolve(
+                        StageTimeoutResolver.StageKind.Publish,
+                        manifest.Publish.Timeout,
+                        overrideTimeoutSeconds: null),
+                };
 
                 // Resolved exactly once, immediately after the load, and consumed by both
                 // the plan path and the run path below: one decision, and the conflict line

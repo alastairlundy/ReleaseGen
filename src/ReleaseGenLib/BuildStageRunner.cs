@@ -48,18 +48,14 @@ public sealed class BuildStageRunner : IBuildStageRunner
     private static readonly string[] StaleArchiveExtensions = [".zip", ".tar.gz", ".tar.xz"];
 
     private readonly IManifestLoader _manifestLoader;
-    private readonly PlannedCommandRunner _plannedCommandRunner;
+    private readonly IProcessInvoker _processInvoker;
     private readonly IBuildArchiver _buildArchiver;
 
     public BuildStageRunner(IManifestLoader manifestLoader, IProcessInvoker processInvoker, IBuildArchiver buildArchiver)
     {
         _manifestLoader = manifestLoader;
+        _processInvoker = processInvoker;
         _buildArchiver = buildArchiver;
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker)
-        {
-            ExitConfiguration = ProcessExitConfiguration.WithMaxBufferedOutputBytes(
-                PlannedCommandRunner.StopgapExitConfiguration, MaxBufferedOutputBytes),
-        };
     }
 
     /// <inheritdoc />
@@ -68,6 +64,21 @@ public sealed class BuildStageRunner : IBuildStageRunner
     public async Task RunAsync(BuildStageRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // One home for the Stage's bound: the resolver folds the Manifest's declared build
+        // timeout and any command-line override over the build default
+        // (StageTimeoutResolver.BuildDefaultTimeoutSeconds, 600 seconds), and the generous
+        // buffer cap rides on top of that resolved policy so long publishes do not truncate
+        // warnings before they reach the console.
+        PlannedCommandRunner plannedCommandRunner = new(_processInvoker)
+        {
+            ExitConfiguration = ProcessExitConfiguration.WithMaxBufferedOutputBytes(
+                StageTimeoutResolver.Resolve(
+                    StageTimeoutResolver.StageKind.Build,
+                    request.ManifestTimeoutSeconds,
+                    request.TimeoutOverrideSeconds),
+                MaxBufferedOutputBytes),
+        };
 
         Manifest manifest = request.Manifest;
         string[] runtimeIdentifiers = request.RuntimeIdentifierSubset ?? manifest.Build.RuntimeIdentifiers;
@@ -161,7 +172,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                         $"build: this publish targets '{target.Project}' for runtime identifier '{rid}'; a nonzero exit stops the stage at the first failing target and rid.",
                 };
 
-                BufferedProcessResult? result = await _plannedCommandRunner.RunAsync(
+                BufferedProcessResult? result = await plannedCommandRunner.RunAsync(
                     publishCommand, request.RunMode, request.WriteLine, cancellationToken,
                     request.WriteDiagnosisLine).ConfigureAwait(false);
 
@@ -209,7 +220,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             Condition = $"output folder '{outputDirectory.FullName}' exists",
                         };
 
-                        await _plannedCommandRunner.RunAsync(
+                        await plannedCommandRunner.RunAsync(
                                 archiveCommand, request.RunMode, request.WriteLine, cancellationToken)
                             .ConfigureAwait(false);
                     }

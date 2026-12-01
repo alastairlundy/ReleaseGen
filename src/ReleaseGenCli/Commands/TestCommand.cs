@@ -34,13 +34,15 @@ namespace ReleaseGen.Cli.Commands;
 public sealed class TestCommand : Command
 {
     private readonly IManifestLoader _manifestLoader;
-    private readonly PlannedCommandRunner _plannedCommandRunner;
+
+    // Assigned in the action, once the Manifest is loaded and the test Stage's timeout
+    // can be resolved; nothing runs a record before that point.
+    private PlannedCommandRunner _plannedCommandRunner = null!;
 
     public TestCommand(IManifestLoader manifestLoader, IProcessInvoker processInvoker) :
         base("test", "Runs dotnet test on the manifest's test projects.")
     {
         _manifestLoader = manifestLoader;
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker);
 
         Option<bool> dryRunOption = CliOptions.CreateDryRun();
         Option<bool> verboseOption = CliOptions.CreateVerbose();
@@ -73,7 +75,18 @@ public sealed class TestCommand : Command
                     CliOutput.Warning("test: no test section in the manifest; the test gate passes by default.");
                     return 0;
                 }
-                
+
+                // The runner's bound is the test Stage's resolved timeout - the Manifest's
+                // declared value over the test default - so the plan and any executed child
+                // both run under the one configuration the resolver produced.
+                _plannedCommandRunner = new PlannedCommandRunner(processInvoker)
+                {
+                    ExitConfiguration = StageTimeoutResolver.Resolve(
+                        StageTimeoutResolver.StageKind.Test,
+                        manifest.Test.Timeout,
+                        overrideTimeoutSeconds: null),
+                };
+
                 int exitCode = await RunTestsAsync(
                     manifest.Test.Projects,
                     manifestFile.Directory!.FullName,

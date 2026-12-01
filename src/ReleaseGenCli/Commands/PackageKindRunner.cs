@@ -33,9 +33,20 @@ public sealed class PackageKindRunner
 {
     private readonly PlannedCommandRunner _plannedCommandRunner;
 
-    public PackageKindRunner(IProcessInvoker processInvoker)
+    /// <summary>
+    /// Creates the packaging Stage's runner.
+    /// </summary>
+    /// <param name="processInvoker">The CliInvoke invoker behind spawned pack records.</param>
+    /// <param name="exitConfiguration">
+    /// The packaging Stage's resolved configuration - the caller resolves it from
+    /// <see cref="StageTimeoutResolver"/> so the bound comes from one home.
+    /// </param>
+    public PackageKindRunner(IProcessInvoker processInvoker, ProcessExitConfiguration exitConfiguration)
     {
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker);
+        _plannedCommandRunner = new PlannedCommandRunner(processInvoker)
+        {
+            ExitConfiguration = exitConfiguration,
+        };
     }
 
     /// <summary>
