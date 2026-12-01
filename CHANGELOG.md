@@ -2,7 +2,7 @@
 Notable changes to ReleaseGen, newest first. Package versions come from the static
 `<Version>` property in each packable `.csproj`, bumped by hand before each release (see AGENTS.md). Git tags do not drive them.
 
-## 0.5.0 - Unreleased
+## 0.5.0 - 2026-12-01
 
 ### Added
 - **`net11.0` target**: `ReleaseGenLib`, the ReleaseGen CLI, and the test suite now multi-target `net10.0` and `net11.0`. The library is not published directly. The `ReleaseGen` CLI tool package is the only published artefact, and it now targets both the .NET 10 and .NET 11 TFMs.
@@ -10,6 +10,7 @@ Notable changes to ReleaseGen, newest first. Package versions come from the stat
 ### Changed
 - `Microsoft.Build` is versioned per TFM in `src/Directory.Packages.props`: 18.9.6 on `net10.0` and 18.12.2 on `net11.0`. The net10.0 pin is the newest published net10.0 build, because from 18.10.1 the package ships only `net11.0` and `net472` assets.
 - CI and publish workflows now install both the .NET 10 and .NET 11 SDKs (`10.0.x` and `11.0.x`): the .NET 11 SDK is needed to build the `net11.0` target, and both SDKs are needed to run the test suite on both TFMs. Contributors need both SDKs to build from source, while consumers of the tool need either.
+- Dependencies: CliInvoke to 3.2.0 (from 3.2.0 Beta 1), Meziantou.Analyzer to 3.0.343, TUnit to 1.90.1.
 - Repository: pinned `actions/checkout` and `actions/setup-dotnet` to full-length commit SHAs with version-tag comments in `ci.yml` and `publish.yml`, resolving OpenSSF Scorecard Pinned-Dependencies alerts.
 
 ### Fixed
