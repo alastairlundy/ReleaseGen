@@ -21,7 +21,7 @@
         <Authors>Alastair Lundy</Authors>
         <Copyright>Copyright (c) 2026 Alastair Lundy</Copyright>
         <!-- Package version; bump manually before each release. -->
-        <Version>0.4.1</Version>
+        <Version>0.5.0</Version>
     </PropertyGroup>
 
     <ItemGroup>
