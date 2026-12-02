@@ -43,7 +43,7 @@ A mode in which every Stage runs its planning and read-only steps and reports wh
 
 ## Package kind
 
-What a target's package output is: a `nupkg` library package or a dotnet tool package. The kind drives the package stage's switches.
+What a target's package output is: a `nupkg` library package or a dotnet tool package. The kind drives the packaging stage's switches.
 
 ## Duplicate push
 
