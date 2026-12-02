@@ -147,14 +147,14 @@ The section is optional, and `timeout` is its only key: any other member fails s
 The `build`, `test`, `packaging`, and `publish` sections each carry one optional `timeout` key naming that Stage's bound in whole seconds - the same unit the command line uses. The bound applies to every child process the Stage spawns, not to the Stage as a whole, and a dry run prints the resolved bound with each planned command (see the [command reference](commands.md#dry-run)).
 
 - **Absent key.** the Manifest does not override that Stage: the bound then comes from the command line when an override was given, and otherwise from the Stage's Timeout default. An absent key is never read as `0`.
-- **`0` means no bound.** `0` is the legal spelling for an unbounded Stage. It leaves that Stage's children unbounded and produces a warning naming the section, for example `Manifest validation warning: the 'build' section sets 'timeout' to 0, leaving that Stage's children unbounded.`
+- **`0` means no bound.** `0` is the legal spelling for an unbounded Stage. It leaves that Stage's children unbounded and prints one warning naming the section, for example `warning: the 'build' section sets 'timeout' to 0, leaving that Stage's children unbounded.`
 - **Allowed range.** a declared value must be `0` through `43200` (twelve hours). A negative value or one above the cap fails Manifest validation naming the section, the value, and the allowed range:
 
   ```
   error: Manifest validation failed: the 'test' section declares 'timeout' of 43201 seconds, which is outside the allowed 0 through 43200 range.
   ```
 
-- **Advisory warnings.** a nonzero value under `60` seconds and a value at or above `3600` seconds each produce one warning naming the section, the value, and the threshold, for example `Manifest validation warning: the 'publish' section sets 'timeout' to 30 seconds, under the 60-second advisory threshold.` All three warning classes are advisory: none blocks the load or the run.
+- **Advisory warnings.** a nonzero value under `60` seconds and a value at or above `3600` seconds each print one warning naming the section, the value, and the threshold, for example `warning: the 'publish' section sets 'timeout' to 30 seconds, under the 60-second advisory threshold.` All three warning classes are advisory: none blocks the load or the run.
 - **Precedence.** a Stage's bound resolves once per Stage, in this order: the command line's Timeout override, then the Manifest's `timeout` key, then the Stage's Timeout default (specified in code). An explicit `0` from any channel means no bound. The override forms are documented in the [command reference](commands.md).
 - **Targets carry no `timeout` key.** a `timeout` inside a `targets` entry fails strict parse naming the key. The bound lives in the Stage's section only, and the packaging section's value covers every target's pack child.
 

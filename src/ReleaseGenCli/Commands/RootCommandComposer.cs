@@ -23,10 +23,15 @@ public static class RootCommandComposer
         RootCommand rootCommand = new(
             "Opinionated .NET CLI for building, packaging, and publishing .NET projects.");
 
+        // The library ships no console of its own, so the loader's advisory warnings reach the
+        // user through the CLI's warning line. This is the one place the CLI resolves the loader
+        // every stage command is handed, so one wiring covers the whole command surface.
+        ManifestLoader manifestLoader = services.GetRequiredService<ManifestLoader>();
+        manifestLoader.WarningSink = CliOutput.Warning;
+
         IProcessInvoker processInvoker = services.GetRequiredService<IProcessInvoker>();
-        IManifestLoader manifestLoader = services.GetRequiredService<IManifestLoader>();
         IBuildStageRunner buildStageRunner = services.GetRequiredService<IBuildStageRunner>();
-        
+
         rootCommand.Add(new InitCommand(services.GetRequiredService<IProjectInfoProvider>()));
         rootCommand.Add(new BuildCommand(manifestLoader, buildStageRunner));
         rootCommand.Add(new TestCommand(manifestLoader, processInvoker));

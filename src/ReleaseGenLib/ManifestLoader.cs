@@ -44,9 +44,11 @@ public sealed class ManifestLoader : IManifestLoader
     private const int HighStageTimeoutWarningThresholdSeconds = 3600;
 
     /// <summary>
-    /// Sink for advisory Manifest validation warnings, one message per call. A null sink
-    /// simply swallows them; warnings are advisory and never fail the load. Callers that want
-    /// to observe them set this before loading.
+    /// Sink for advisory Manifest validation warnings, one message per call. Messages carry
+    /// the warning's content only, with no level label, so the host decides how they are
+    /// presented (the CLI renders them through its own warning line). A null sink simply
+    /// swallows them; warnings are advisory and never fail the load. Callers that want to
+    /// observe them set this before loading.
     /// </summary>
     public Action<string>? WarningSink { get; set; }
 
@@ -264,15 +266,15 @@ public sealed class ManifestLoader : IManifestLoader
 
         if (seconds == 0)
         {
-            Warn($"Manifest validation warning: the '{section}' section sets 'timeout' to 0, leaving that Stage's children unbounded.");
+            Warn($"the '{section}' section sets 'timeout' to 0, leaving that Stage's children unbounded.");
         }
         else if (seconds < LowStageTimeoutWarningThresholdSeconds)
         {
-            Warn($"Manifest validation warning: the '{section}' section sets 'timeout' to {seconds} seconds, under the {LowStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
+            Warn($"the '{section}' section sets 'timeout' to {seconds} seconds, under the {LowStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
         }
         else if (seconds >= HighStageTimeoutWarningThresholdSeconds)
         {
-            Warn($"Manifest validation warning: the '{section}' section sets 'timeout' to {seconds} seconds, at or above the {HighStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
+            Warn($"the '{section}' section sets 'timeout' to {seconds} seconds, at or above the {HighStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
         }
     }
 
