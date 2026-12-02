@@ -66,11 +66,8 @@ public sealed class BuildStageRunner : IBuildStageRunner
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        // One home for the Stage's bound: the resolver folds the Manifest's declared build
-        // timeout and any command-line override over the build default
-        // (StageTimeoutResolver.BuildDefaultTimeoutSeconds, 600 seconds), and the generous
-        // buffer cap rides on top of that resolved policy so long publishes do not truncate
-        // warnings before they reach the console.
+        // The Stage's bound: the Manifest's build timeout and any command-line override over
+        // the build default, with the generous buffer cap on top.
         PlannedCommandRunner plannedCommandRunner = new(_processInvoker)
         {
             ExitConfiguration = ProcessExitConfiguration.WithMaxBufferedOutputBytes(
@@ -182,15 +179,14 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 }
                 catch (CliInvokeTimeoutException)
                 {
-                    // A timer firing is a Stage timeout, never a user cancellation. Name the
-                    // Stage, the child, and the bound, then fail through the same fail-fast
-                    // exception the nonzero-exit path uses; no new exit code is introduced.
+                    // A timer firing is a Stage timeout, never a user cancellation. Fail
+                    // through the same exception the nonzero-exit path uses.
                     throw new BuildStageException(
                         $"build: Stage timeout: the 'dotnet publish' child for target '{target.Project}' with runtime identifier '{rid}' timed out at the build Stage's {StageTimeoutResolver.FormatBound(plannedCommandRunner.ExitConfiguration)} bound.");
                 }
                 catch (OperationCanceledException)
                 {
-                    // A caller-requested cancellation is not a timeout: let it keep its path.
+                    // A caller-requested cancellation keeps its path.
                     throw;
                 }
 

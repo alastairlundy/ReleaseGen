@@ -24,19 +24,16 @@ public sealed class PlannedCommandRunner
     }
 
     /// <summary>
-    /// The exit configuration this Stage's executed records run under: the Stage's resolved
-    /// timeout policy plus any buffered-output cap. Set per Stage by the caller from
-    /// <see cref="StageTimeoutResolver"/> before any record runs. The runner ships no
-    /// library or stopgap default of its own, so no Stage can inherit another Stage's bound
-    /// or a library-wide fallback by omission; the caller must supply one.
+    /// The exit configuration this Stage's records run under: the resolved timeout policy plus
+    /// any buffered-output cap. Set per Stage by the caller from <see cref="StageTimeoutResolver"/>.
+    /// The runner ships no default of its own, so a caller can never inherit another Stage's
+    /// bound by omission.
     /// </summary>
-    public ProcessExitConfiguration ExitConfiguration { get; set; } = null!;
+    public required ProcessExitConfiguration ExitConfiguration { get; set; }
 
     /// <summary>
-    /// The resolved timeout line the plan prints for this record's Stage: the bound in whole
-    /// seconds, or <c>none</c> when the resolved policy is
-    /// <see cref="ProcessTimeoutPolicy.None"/>. Both modes print it, so a reader sees each
-    /// Stage's bound before any child process runs.
+    /// The resolved timeout line the plan prints: the bound in seconds, or <c>none</c> when
+    /// the policy is <see cref="ProcessTimeoutPolicy.None"/>. Both modes print it.
     /// </summary>
     private string TimeoutLine =>
         ExitConfiguration.TimeoutPolicy.Enabled
@@ -45,20 +42,16 @@ public sealed class PlannedCommandRunner
 
     /// <summary>
     /// Runs <paramref name="command"/> per <paramref name="mode"/>: under
-    /// <see cref="StageRunMode.Execute"/> it prints the command line and artifact paths,
-    /// executes the record's process or local side effect, and returns the process result
-    /// (null for a local side effect); under <see cref="StageRunMode.DryRun"/> it prints the
-    /// same plan - marking a guarded record as conditional - and returns null without touching
-    /// the work, its guards, or its diagnosis.
+    /// <see cref="StageRunMode.Execute"/> it prints the plan, executes the record's process or
+    /// local side effect, and returns the process result (null for a local side effect); under
+    /// <see cref="StageRunMode.DryRun"/> it prints the same plan and returns null without
+    /// touching the work, its guards, or its diagnosis.
     /// </summary>
     /// <param name="command">The planned work item, built by the stage identically in every mode.</param>
     /// <param name="mode">The runner's decision for this item.</param>
-    /// <param name="writeLine">Sink for the printed command line, artifact lines, and the Stage's resolved timeout line, in both modes; null swallows them.</param>
+    /// <param name="writeLine">Sink for the plan's lines; null swallows them.</param>
     /// <param name="cancellationToken">The stage's cancellation token.</param>
-    /// <param name="diagnosisSink">
-    /// Receives the record's diagnosis line after a verified execution. Null keeps diagnoses
-    /// suppressed even when the record carries one.
-    /// </param>
+    /// <param name="diagnosisSink">Receives the diagnosis line after a verified execution; null suppresses diagnoses.</param>
     /// <returns>The process result when a spawned record executed; otherwise null.</returns>
     public async Task<BufferedProcessResult?> RunAsync(
         PlannedCommand command,
@@ -70,21 +63,18 @@ public sealed class PlannedCommandRunner
         ArgumentNullException.ThrowIfNull(command);
 
         // One string, both modes: the dry-run print and the real run's note read the same
-        // record, and only the dry-run report marks a guarded item, whose guard it never runs.
+        // record. A guarded item is marked conditional in the dry run, whose guard it never runs.
         writeLine?.Invoke(
             mode == StageRunMode.DryRun && command.Condition is { } condition
                 ? $"{command.CommandLine} (conditional: {condition})"
                 : command.CommandLine);
 
-        // The plan names its artifacts in both modes, so the report and the executed run
-        // carry the same evidence surface and cannot diverge across flags.
         foreach (string artifact in command.ArtifactPaths)
         {
             writeLine?.Invoke($"  artifact: {artifact}");
         }
 
-        // The Stage's resolved bound prints in both modes too, so a reader sees each
-        // Stage's timeout before any child process runs - not only after one has fired.
+        // The Stage's bound prints in both modes, before any child process runs.
         writeLine?.Invoke(TimeoutLine);
 
         if (mode == StageRunMode.DryRun)

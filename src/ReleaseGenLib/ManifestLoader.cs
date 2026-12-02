@@ -44,13 +44,18 @@ public sealed class ManifestLoader : IManifestLoader
     private const int HighStageTimeoutWarningThresholdSeconds = 3600;
 
     /// <summary>
-    /// Sink for advisory Manifest validation warnings, one message per call. Messages carry
-    /// the warning's content only, with no level label, so the host decides how they are
-    /// presented (the CLI renders them through its own warning line). A null sink simply
-    /// swallows them; warnings are advisory and never fail the load. Callers that want to
-    /// observe them set this before loading.
+    /// Sink for advisory Manifest validation warnings, one message per call. The CLI renders
+    /// them through its own warning line; null swallows them. Warnings are advisory and never
+    /// fail the load.
     /// </summary>
     public Action<string>? WarningSink { get; set; }
+
+    /// <summary>
+    /// The (manifest path, message) pairs already emitted this process. A manifest loaded
+    /// more than once in one process - a chained run's stages each reload it - warns once
+    /// per message instead of once per load.
+    /// </summary>
+    private readonly HashSet<(string ManifestPath, string Message)> _emittedWarnings = [];
 
     /// <summary>
     /// Loads the manifest: an explicit path argument wins over discovery.
@@ -164,7 +169,7 @@ public sealed class ManifestLoader : IManifestLoader
     {
         ArgumentNullException.ThrowIfNull(manifest);
 
-        ValidateStageTimeouts(manifest);
+        ValidateStageTimeouts(manifest, manifestFile.FullName);
 
         string baseDirectory = manifestFile.DirectoryName ?? Environment.CurrentDirectory;
 
@@ -223,35 +228,29 @@ public sealed class ManifestLoader : IManifestLoader
     }
 
     /// <summary>
-    /// Validates every Stage timeout declared by the Manifest. An absent key leaves the
-    /// Stage's timeout to the resolver; a declared value must be between 0 and the cap.
-    /// The Test gate is untouched: a timed-out test Stage stays a failed test Stage, and
-    /// these warnings are advisory only.
+    /// Validates every Stage timeout declared by the Manifest: a declared value must fall
+    /// within 0 through the cap, and risky-but-legal values warn. Warnings are advisory and
+    /// never block the load.
     /// </summary>
-    /// <param name="manifest">The parsed manifest whose section timeouts are checked.</param>
-    /// <exception cref="ManifestException">A Stage timeout is negative or above the cap.</exception>
-    private void ValidateStageTimeouts(Manifest manifest)
+    private void ValidateStageTimeouts(Manifest manifest, string manifestPath)
     {
-        ValidateStageTimeout("build", manifest.Build.Timeout);
+        ValidateStageTimeout("build", manifest.Build.Timeout, manifestPath);
 
         if (manifest.Test is not null)
         {
-            ValidateStageTimeout("test", manifest.Test.Timeout);
+            ValidateStageTimeout("test", manifest.Test.Timeout, manifestPath);
         }
 
-        ValidateStageTimeout("packaging", manifest.Packaging.Timeout);
-        ValidateStageTimeout("publish", manifest.Publish.Timeout);
+        ValidateStageTimeout("packaging", manifest.Packaging.Timeout, manifestPath);
+        ValidateStageTimeout("publish", manifest.Publish.Timeout, manifestPath);
     }
 
     /// <summary>
     /// Checks one Stage timeout: a negative value or one above the cap fails naming the
-    /// section and value; 0, values under 60, and values at or above 3600 warn through the
-    /// warning sink without blocking the load.
+    /// section and value; 0, values under 60, and values at or above 3600 warn.
     /// </summary>
-    /// <param name="section">The manifest section naming the Stage, used in messages.</param>
-    /// <param name="timeout">The declared timeout in seconds, or null when absent.</param>
     /// <exception cref="ManifestException">The timeout is negative or above the cap.</exception>
-    private void ValidateStageTimeout(string section, int? timeout)
+    private void ValidateStageTimeout(string section, int? timeout, string manifestPath)
     {
         if (timeout is not int seconds)
         {
@@ -266,23 +265,29 @@ public sealed class ManifestLoader : IManifestLoader
 
         if (seconds == 0)
         {
-            Warn($"the '{section}' section sets 'timeout' to 0, leaving that Stage's children unbounded.");
+            Warn(manifestPath, $"the '{section}' section sets 'timeout' to 0, leaving that Stage's children unbounded.");
         }
         else if (seconds < LowStageTimeoutWarningThresholdSeconds)
         {
-            Warn($"the '{section}' section sets 'timeout' to {seconds} seconds, under the {LowStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
+            Warn(manifestPath, $"the '{section}' section sets 'timeout' to {seconds} seconds, under the {LowStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
         }
         else if (seconds >= HighStageTimeoutWarningThresholdSeconds)
         {
-            Warn($"the '{section}' section sets 'timeout' to {seconds} seconds, at or above the {HighStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
+            Warn(manifestPath, $"the '{section}' section sets 'timeout' to {seconds} seconds, at or above the {HighStageTimeoutWarningThresholdSeconds}-second advisory threshold.");
         }
     }
 
     /// <summary>
-    /// Emits one advisory warning to the warning sink, if one was set.
+    /// Emits one advisory warning to the sink, unless the same message was already emitted
+    /// for this manifest file.
     /// </summary>
-    /// <param name="message">The warning message.</param>
-    private void Warn(string message) => WarningSink?.Invoke(message);
+    private void Warn(string manifestPath, string message)
+    {
+        if (_emittedWarnings.Add((manifestPath, message)))
+        {
+            WarningSink?.Invoke(message);
+        }
+    }
 
     /// <summary>
     /// A target declaring tar.xz as its only archive format while the manifest declares

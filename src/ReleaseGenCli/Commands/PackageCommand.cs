@@ -51,6 +51,12 @@ public sealed class PackageCommand : Command
                 return 1;
             }
 
+            if (!CliOptions.TryValidateTimeoutOverride(parseResult.GetValue(timeoutOption), out string? timeoutRefusal))
+            {
+                CliOutput.Error(timeoutRefusal);
+                return 1;
+            }
+
             // System.CommandLine swallows exceptions thrown by async action handlers and prints them with a raw stack trace,
             // so every failure surface - manifest error, unknown kind, failed pack - is caught here and rendered as the one-line error.
             // Held outside the try so the timeout catch can name the resolved packaging bound.
@@ -84,9 +90,8 @@ public sealed class PackageCommand : Command
                 
                 DirectoryInfo outputRoot = new(Path.Combine(Environment.CurrentDirectory, "release", "packages"));
 
-                // The packaging Stage's bound comes from the resolver - a command-line override
-                // over the Manifest's declared value over the packaging default - before any
-                // pack record is planned.
+                // The packaging Stage's bound: command-line override, then the Manifest's
+                // value, then the packaging default.
                 packagingConfiguration = StageTimeoutResolver.Resolve(
                     StageTimeoutResolver.StageKind.Packaging,
                     manifest.Packaging.Timeout,
@@ -119,9 +124,8 @@ public sealed class PackageCommand : Command
             }
             catch (CliInvokeTimeoutException)
             {
-                // The bound fired, so the failure is a Stage timeout rather than the cancellation
-                // CliInvoke uses to implement it. A pack child's own catch adds its target and
-                // kind; this fallback still names the Stage, the child, and the bound.
+                // Fallback for a timeout raised outside a planned pack child; the child-level
+                // catch below adds the target and kind.
                 string bound = packagingConfiguration is { } configuration
                     ? StageTimeoutResolver.FormatBound(configuration)
                     : "none";
@@ -131,7 +135,7 @@ public sealed class PackageCommand : Command
             }
             catch (OperationCanceledException ex)
             {
-                // A user cancellation keeps its existing path and never reads as a timeout.
+                // A user cancellation is not a timeout and keeps its path.
                 CliOutput.Error(ex.Message);
                 return 1;
             }

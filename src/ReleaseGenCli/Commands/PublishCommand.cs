@@ -57,8 +57,7 @@ public sealed class PublishCommand : Command
     private readonly IManifestLoader _manifestLoader;
     private readonly IProcessInvoker _processInvoker;
 
-    // Assigned in the action, once the Manifest is loaded and the publish Stage's timeout
-    // can be resolved; no push or plan is built before that point.
+    // Assigned in the action once the Manifest is loaded; no push or plan is built before that.
     private PlannedCommandRunner _plannedCommandRunner = null!;
 
     /// <summary>
@@ -115,6 +114,12 @@ public sealed class PublishCommand : Command
                 return 1;
             }
 
+            if (!CliOptions.TryValidateTimeoutOverride(parseResult.GetValue(timeoutOption), out string? timeoutRefusal))
+            {
+                CliOutput.Error(timeoutRefusal);
+                return 1;
+            }
+
             // System.CommandLine swallows exceptions thrown by async action handlers and prints
             // them with a raw stack trace, so every failure surface - manifest error, missing
             // key, blocked gate, missing package, failed push - is caught here and rendered as
@@ -124,10 +129,8 @@ public sealed class PublishCommand : Command
                 FileInfo manifestFile = manifestLoader.FindManifestFile(new DirectoryInfo(Environment.CurrentDirectory));
                 Manifest manifest = manifestLoader.LoadFromFile(manifestFile);
 
-                // The runner's bound is the publish Stage's resolved timeout - a command-line
-                // override over the Manifest's declared value over the publish default - so both
-                // the dry-run plan and every executed push run under the one configuration the
-                // resolver produced.
+                // The runner's bound: command-line override, then the Manifest's value, then
+                // the publish default. Both the dry-run plan and every executed push use it.
                 _plannedCommandRunner = new PlannedCommandRunner(_processInvoker)
                 {
                     ExitConfiguration = StageTimeoutResolver.Resolve(
@@ -282,15 +285,14 @@ public sealed class PublishCommand : Command
             }
             catch (CliInvokeTimeoutException)
             {
-                // The fallback for a timeout raised outside a planned push child: still a Stage
-                // timeout with the Stage, the child, and the bound named, never a cancellation.
+                // Fallback for a timeout raised outside a planned push child.
                 CliOutput.Error(
                     $"publish: Stage timeout: a 'dotnet nuget push' child timed out at the publish Stage's {StageTimeoutResolver.FormatBound(_plannedCommandRunner.ExitConfiguration)} bound.");
                 return 1;
             }
             catch (OperationCanceledException ex)
             {
-                // A user cancellation keeps its existing error-and-1 path and never reads as a timeout.
+                // A user cancellation is not a timeout and keeps its path.
                 CliOutput.Error(ex.Message);
                 return 1;
             }
@@ -656,8 +658,7 @@ public sealed class PublishCommand : Command
     /// <param name="environmentApiKey">Whether the installed SDK takes the key from NUGET_API_KEY.</param>
     /// <param name="skipDecision">The once-resolved skip decision; its <c>SkipEnabled</c> appends the switch.</param>
     /// <param name="exitConfiguration">
-    /// The publish Stage's resolved configuration, applied to this push child on its own rather
-    /// than as one deadline across the whole Stage.
+    /// The publish Stage's resolved configuration, applied to this push child on its own.
     /// </param>
     /// <param name="cancellationToken">The stage's cancellation token.</param>
     /// <returns>True when the source declared this push a duplicate and it counted as skipped; false when it counted as pushed.</returns>
@@ -672,8 +673,7 @@ public sealed class PublishCommand : Command
     {
         PlannedCommand command = BuildPushCommand(push, source, apiKey, environmentApiKey, skipDecision);
 
-        // A fresh runner per push carries the Stage's resolved bound to that child alone, so
-        // each push gets its own full bound instead of sharing one Stage-wide clock.
+        // A fresh runner per push: each child gets its own full bound, not a Stage-wide clock.
         PlannedCommandRunner pushRunner = new(_processInvoker)
         {
             ExitConfiguration = exitConfiguration,
@@ -687,14 +687,13 @@ public sealed class PublishCommand : Command
         }
         catch (CliInvokeTimeoutException)
         {
-            // The timer, not the user, ended this child. Name the Stage, the push child, and
-            // the bound, then fail through the Stage's nonzero-exit exception path.
+            // The bound fired, not a user cancellation; fail through the Stage's exception path.
             throw new PublishStageException(
                 $"publish: Stage timeout: the 'dotnet nuget push' child for package '{push.PackageFile.Name}' (kind '{push.Kind}', target '{push.TargetProject}') to source '{source}' timed out at the publish Stage's {StageTimeoutResolver.FormatBound(exitConfiguration)} bound.");
         }
         catch (OperationCanceledException)
         {
-            // A caller-requested cancellation is not a Stage timeout and keeps its path.
+            // A caller-requested cancellation keeps its path.
             throw;
         }
 

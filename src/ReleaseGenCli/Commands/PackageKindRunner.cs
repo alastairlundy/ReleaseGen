@@ -40,9 +40,8 @@ public sealed class PackageKindRunner
     /// </summary>
     /// <param name="processInvoker">The CliInvoke invoker behind spawned pack records.</param>
     /// <param name="exitConfiguration">
-    /// The packaging Stage's resolved configuration - the caller resolves it from
-    /// <see cref="StageTimeoutResolver"/> so the bound comes from one home. It is handed to
-    /// every Target's pack child individually, not spread across the Stage as one deadline.
+    /// The packaging Stage's resolved configuration from <see cref="StageTimeoutResolver"/>,
+    /// handed to each target's pack child individually.
     /// </param>
     public PackageKindRunner(IProcessInvoker processInvoker, ProcessExitConfiguration exitConfiguration)
     {
@@ -118,8 +117,7 @@ public sealed class PackageKindRunner
                 $"package: this pack produces the '{kind}' artifact for '{projectName}'; a nonzero exit fails the stage naming the target, kind, and exit code.",
         };
 
-        // One runner per pack child, each carrying the packaging Stage's resolved bound, so
-        // every Target's child is bounded on its own rather than against a Stage-wide clock.
+        // One runner per pack child: each child gets its own full bound, not a Stage-wide clock.
         PlannedCommandRunner packRunner = new(_processInvoker)
         {
             ExitConfiguration = _exitConfiguration,
@@ -133,14 +131,13 @@ public sealed class PackageKindRunner
         }
         catch (CliInvokeTimeoutException)
         {
-            // A timer firing is the packaging Stage's bound, not a user cancellation: name the
-            // Stage, the child, and the bound, then fail through the nonzero-exit exception.
+            // The bound fired, not a user cancellation; fail through the nonzero-exit exception.
             throw new PackageStageException(
                 $"package: Stage timeout: the 'dotnet pack' child for target '{projectName}' with kind '{kind}' timed out at the packaging Stage's {StageTimeoutResolver.FormatBound(_exitConfiguration)} bound.");
         }
         catch (OperationCanceledException)
         {
-            // A caller-requested cancellation is not a Stage timeout and keeps its path.
+            // A caller-requested cancellation keeps its path.
             throw;
         }
 

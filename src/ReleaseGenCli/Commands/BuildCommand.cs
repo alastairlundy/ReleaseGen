@@ -71,6 +71,12 @@ public sealed class BuildCommand : Command
                 return 1;
             }
 
+            if (!CliOptions.TryValidateTimeoutOverride(parseResult.GetValue(timeoutOption), out string? timeoutRefusal))
+            {
+                CliOutput.Error(timeoutRefusal);
+                return 1;
+            }
+
             // System.CommandLine swallows exceptions thrown by async action handlers and prints
             // them with a raw stack trace, so every failure surface - refused preset, refused
             // rid subset, manifest error, failed publish - is caught here and rendered as the

@@ -9,6 +9,8 @@
 
 namespace ReleaseGen.Cli;
 
+using System.Diagnostics.CodeAnalysis;
+
 /// <summary>
 /// Shared command-line options for the ReleaseGen CLI.
 /// </summary>
@@ -97,4 +99,24 @@ public static class CliOptions
             HelpName = "stage>=<seconds",
             Arity = ArgumentArity.OneOrMore,
         };
+
+    /// <summary>
+    /// Validates one stage command's single-form override. A negative value is refused with
+    /// the same one-line shape the chained run's parser refuses its values with, so both
+    /// forms fail alike instead of surfacing the resolver's exception.
+    /// </summary>
+    /// <param name="seconds">The option's parsed value, or null when the flag was absent.</param>
+    /// <param name="refusal">The one-line refusal for a negative value, otherwise null.</param>
+    /// <returns>True when the value is null or non-negative.</returns>
+    public static bool TryValidateTimeoutOverride(int? seconds, [NotNullWhen(false)] out string? refusal)
+    {
+        if (seconds is < 0)
+        {
+            refusal = $"--timeout {seconds} is not whole seconds; provide whole seconds (0 means no bound).";
+            return false;
+        }
+
+        refusal = null;
+        return true;
+    }
 }

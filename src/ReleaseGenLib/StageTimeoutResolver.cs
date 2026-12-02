@@ -1,17 +1,15 @@
 namespace ReleaseGenLib;
 
 /// <summary>
-/// The single Stage timeout resolver: folds one Stage's three inputs - the command-line
-/// Timeout override, the Manifest's declared timeout, and the code's Timeout default - into
-/// the effective <see cref="ProcessExitConfiguration"/>. Pure logic, no I/O and no console,
-/// so the precedence rule is directly testable and is implemented only here.
+/// Folds one Stage's three timeout inputs - command-line override, Manifest value, and code
+/// default - into the effective <see cref="ProcessExitConfiguration"/>. Pure logic, no I/O
+/// and no console, so the precedence rule is testable and implemented only here.
 /// </summary>
 public static class StageTimeoutResolver
 {
     /// <summary>
-    /// The Stage a Stage timeout is resolved for. Each member names one of the four stages
-    /// driven by a Manifest section, so every caller passes the same Stage identity to the
-    /// resolver and the per-Stage Timeout default is chosen in one place.
+    /// The Stage a timeout is resolved for; each member names one of the four Manifest-driven
+    /// stages, so the per-Stage default is chosen in one place.
     /// </summary>
     public enum StageKind
     {
@@ -42,25 +40,14 @@ public static class StageTimeoutResolver
 
     /// <summary>
     /// Resolves the effective exit configuration for one Stage. A Timeout override wins over
-    /// the Manifest value, which wins over the Stage's Timeout default. An explicitly declared
-    /// <c>0</c> on the winning channel means no bound and yields
-    /// <see cref="ProcessTimeoutPolicy.None"/>; an absent value is never treated as <c>0</c> -
-    /// it falls through to the next channel, and a bound default is always the last resort.
-    /// A bound fires a forceful kill whose cancellation surfaces as a timeout at the Stage
-    /// boundary rather than as a canceled process result.
+    /// the Manifest value, which wins over the Stage default. An explicit 0 on the winning
+    /// channel means no bound (<see cref="ProcessTimeoutPolicy.None"/>); an absent value falls
+    /// through to the next channel, and a bound default is always the last resort.
     /// </summary>
     /// <param name="stage">The Stage being resolved.</param>
-    /// <param name="manifestTimeoutSeconds">
-    /// The Manifest's timeout in whole seconds, or null when the section omits the key (also
-    /// how a caller passes an absent test section).
-    /// </param>
-    /// <param name="overrideTimeoutSeconds">
-    /// The command-line Timeout override in whole seconds, or null when no override was given.
-    /// </param>
-    /// <returns>The exit configuration carrying the resolved timeout policy.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="stage"/> is not a known Stage, or the winning value is negative.
-    /// </exception>
+    /// <param name="manifestTimeoutSeconds">The Manifest's timeout in seconds, or null when the section omits the key.</param>
+    /// <param name="overrideTimeoutSeconds">The command-line override in seconds, or null when none was given.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stage"/> is unknown, or the winning value is negative.</exception>
     public static ProcessExitConfiguration Resolve(
         StageKind stage,
         int? manifestTimeoutSeconds,
@@ -70,8 +57,8 @@ public static class StageTimeoutResolver
 
         if (seconds < 0)
         {
-            // The winning channel is the one that must be sane; a lower-priority value that
-            // loses to a valid override never gets used and never fails the resolution.
+            // Only the winning channel must be sane; a lower-priority value that loses to a
+            // valid override is never used.
             throw new ArgumentOutOfRangeException(null, seconds, "A Stage timeout cannot be negative; use 0 for no bound.");
         }
 
@@ -83,8 +70,7 @@ public static class StageTimeoutResolver
 
         // A graceful timeout returns a canceled result (exit code -1) even when cancellation
         // exceptions are enabled, so a Stage boundary cannot tell a fired timer from a user
-        // cancellation. Kill forcefully at the bound and propagate the cancellation exception:
-        // the Stage's timeout catch then reports the bound while user cancellations keep theirs.
+        // cancellation. Kill forcefully and propagate the exception instead.
         return new ProcessExitConfiguration(
             policy,
             ProcessExitBehaviour.GracefulExit,
@@ -93,11 +79,9 @@ public static class StageTimeoutResolver
     }
 
     /// <summary>
-    /// The Timeout default for <paramref name="stage"/>, in whole seconds: build and test are
-    /// 600, packaging and publish are 300. Every default is a bound, never no bound.
+    /// The Timeout default for <paramref name="stage"/>, in seconds: build and test 600,
+    /// packaging and publish 300. Every default is a bound, never no bound.
     /// </summary>
-    /// <param name="stage">The Stage whose default is requested.</param>
-    /// <returns>The Stage's default timeout in whole seconds.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="stage"/> is not a known Stage.</exception>
     public static int DefaultTimeoutSeconds(StageKind stage) => stage switch
     {
@@ -109,13 +93,9 @@ public static class StageTimeoutResolver
     };
 
     /// <summary>
-    /// Renders the bound carried by a resolved exit configuration for a Stage-timeout failure
-    /// message: the threshold in whole seconds with an 's' suffix, or <c>none</c> for an unbounded
-    /// Stage. A timer cannot fire under an unbounded policy, but naming it keeps the report honest
-    /// if a caller forces one.
+    /// Renders the bound carried by a resolved exit configuration: the threshold in seconds
+    /// with an 's' suffix, or <c>none</c> for an unbounded Stage.
     /// </summary>
-    /// <param name="exitConfiguration">The Stage's resolved exit configuration.</param>
-    /// <returns>The bound the Stage's children ran under.</returns>
     public static string FormatBound(ProcessExitConfiguration exitConfiguration)
     {
         ArgumentNullException.ThrowIfNull(exitConfiguration);

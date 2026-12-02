@@ -100,9 +100,8 @@ public sealed class RunCommand : Command
                     return 1;
                 }
 
-                // Refuse a malformed override before any stage starts, the same way an unknown
-                // preset is refused before the first publish: one line naming the offending
-                // value, and no partial chain.
+                // Refuse a malformed override before any stage starts, the same way an
+                // unknown preset is refused: one line, and no partial chain.
                 if (!TryParseTimeoutOverrides(
                         parseResult.GetValue(timeoutOption),
                         out Dictionary<string, int> timeoutOverrides,
@@ -222,23 +221,18 @@ public sealed class RunCommand : Command
                 kind is ArtifactKinds.LibPackage or ArtifactKinds.ToolPackage));
 
     /// <summary>
-    /// The Stage tokens accepted by the chained run's repeatable override. They match the stage
-    /// command names, so each override is forwarded to one unambiguous Stage; the manifest and
-    /// documentation name the packaging Stage, so <c>packaging</c> is accepted as an alias for
-    /// the <c>package</c> command.
+    /// The Stage tokens accepted by the chained run's override. They match the stage command
+    /// names; the manifest names the packaging Stage, so <c>packaging</c> is accepted as an
+    /// alias for the <c>package</c> command.
     /// </summary>
     private static readonly string[] TimeoutStageNames = ["build", "test", "package", "publish"];
 
     /// <summary>
     /// Parses the chained run's repeatable <c>--timeout &lt;stage&gt;=&lt;seconds&gt;</c> values
-    /// into per-command overrides. Seconds are strict whole numbers, matching the manifest: an
-    /// absent flag leaves the dictionary empty, an explicit 0 is a real no-bound override, and
-    /// anything else is refused with a one-line message before the chain starts. A repeated
-    /// Stage token refreshes that Stage's value, as repeated CLI flags normally do.
+    /// into per-command overrides. Seconds are strict whole numbers: an absent flag leaves the
+    /// dictionary empty, an explicit 0 is a real no-bound override, and anything else is
+    /// refused before the chain starts. A repeated Stage token refreshes that Stage's value.
     /// </summary>
-    /// <param name="values">The raw option values, or null/empty when no override was given.</param>
-    /// <param name="overrides">The seconds to forward, keyed by stage command name.</param>
-    /// <param name="refusal">The one-line refusal when a value is malformed, otherwise null.</param>
     /// <returns>True when every value parsed; false when the caller must refuse the chain.</returns>
     private static bool TryParseTimeoutOverrides(
         string[]? values,
@@ -276,11 +270,9 @@ public sealed class RunCommand : Command
     }
 
     /// <summary>
-    /// Maps a Stage token from a chained-run override to the stage command that carries it,
-    /// case-insensitively; null means the token names no Stage of the chain.
+    /// Maps a Stage token to the stage command that carries it, case-insensitively; null means
+    /// the token names no Stage of the chain.
     /// </summary>
-    /// <param name="stage">The token before the equals sign.</param>
-    /// <returns>The stage command name, or null for an unknown token.</returns>
     private static string? ResolveTimeoutStageName(string stage) =>
         string.Equals(stage, "packaging", StringComparison.OrdinalIgnoreCase)
             ? "package"
@@ -288,12 +280,8 @@ public sealed class RunCommand : Command
 
     /// <summary>
     /// The single-form arguments forwarded to one stage command: its override becomes
-    /// <c>--timeout &lt;seconds&gt;</c>, exactly what a user would pass to that command, or
-    /// nothing when the chain did not override this Stage.
+    /// <c>--timeout &lt;seconds&gt;</c>, or nothing when the chain did not override this Stage.
     /// </summary>
-    /// <param name="overrides">The parsed per-Stage overrides.</param>
-    /// <param name="stageName">The stage command name being invoked.</param>
-    /// <returns>The flag and value, or an empty array.</returns>
     private static string[] TimeoutArguments(IReadOnlyDictionary<string, int> overrides, string stageName) =>
         overrides.TryGetValue(stageName, out int seconds)
             ? ["--timeout", seconds.ToString(CultureInfo.InvariantCulture)]
@@ -302,12 +290,11 @@ public sealed class RunCommand : Command
     /// <summary>
     /// Runs one stage in-process through its stage command, so the chain and a separate
     /// invocation of the same stage share one behaviour surface. The stage re-resolves the
-    /// manifest itself; <c>--quiet</c>, <c>--dry-run</c>, <c>--verbose</c> (and, for build,
-    /// <c>--preset</c>; for publish, <c>--skip-duplicate</c>; for every Stage, its own
-    /// <c>--timeout</c> override) forward so the stage sees the chain's invocation flags.
+    /// manifest itself; the chain's flags, including this Stage's <c>--timeout</c> override,
+    /// forward so the stage sees them as if a user had passed them.
     /// </summary>
     /// <param name="stageName">The stage command to invoke: build, test, package, or publish.</param>
-    /// <param name="extraArguments">Extra stage flags for this invocation, such as the preset override, the forwarded skip-duplicate switch, or this Stage's timeout override.</param>
+    /// <param name="extraArguments">Extra stage flags for this invocation.</param>
     /// <param name="quiet">Whether the chain runs under <c>--quiet</c>; forwarded to the stage.</param>
     /// <param name="dryRun">Whether the chain runs under <c>--dry-run</c>; forwarded to the stage.</param>
     /// <param name="verbose">Whether the chain runs under <c>--verbose</c>; forwarded to the stage.</param>

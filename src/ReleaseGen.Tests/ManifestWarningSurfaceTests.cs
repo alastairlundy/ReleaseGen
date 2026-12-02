@@ -6,11 +6,9 @@ namespace ReleaseGen.Tests;
 using System.CommandLine;
 
 /// <summary>
-/// The CLI is the console for the manifest loader's advisory warnings: the composed root - the
-/// one the shipped binary invokes - wires the loader's warning sink to the CLI's warning line,
-/// so a risky declared Stage timeout reaches the user instead of being swallowed by an unset
-/// sink. The rendered line carries exactly one level label, because the loader supplies the
-/// warning's content only.
+/// The composed root - the wiring the shipped CLI runs - connects the loader's warning sink
+/// to the CLI's warning line, so advisory manifest warnings reach the user. The rendered
+/// line carries exactly one level label: the loader supplies the content only.
 /// </summary>
 [ReleaseGenDi]
 public class ManifestWarningSurfaceTests
@@ -40,11 +38,36 @@ public class ManifestWarningSurfaceTests
                 await Assert.That(exitCode).IsEqualTo(0);
             });
 
-            // One label, from the CLI: the doubled "warning: ... warning:" shape this wiring
-            // exists to avoid must never reach the user, and the dry run still succeeds
-            // because the warning is advisory.
+            // One label, from the CLI: no doubled "warning: ... warning:" line, and the dry
+            // run still succeeds because the warning is advisory.
             await Assert.That(console).Contains(
                 "warning: the 'build' section sets 'timeout' to 0, leaving that Stage's children unbounded.");
+        });
+    }
+
+    [Test]
+    public async Task A_chained_run_warns_once_not_once_per_manifest_load()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [], "build": { "runtimeIdentifiers": ["win-x64"], "timeout": 0 } }""");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            RootCommand root = RootCommandComposer.Compose(_services);
+
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                ParseResult parseResult = root.Parse(["run", "--dry-run"]);
+                int exitCode = await parseResult.InvokeAsync();
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            // The run loads the manifest once for stage selection and the build stage loads
+            // it again; the warning must print once, not once per load.
+            int occurrences = console.Split("leaving that Stage's children unbounded.").Length - 1;
+            await Assert.That(occurrences).IsEqualTo(1);
         });
     }
 
