@@ -67,7 +67,8 @@ public sealed class BuildStageRunner : IBuildStageRunner
         ArgumentNullException.ThrowIfNull(request);
 
         // The Stage's bound: the Manifest's build timeout and any command-line override over
-        // the build default, with the generous buffer cap on top.
+        // the build default, with the generous buffer cap on top. It covers the publish child;
+        // the archiver's xz compression child runs unbounded (see BuildArchiver).
         PlannedCommandRunner plannedCommandRunner = new(_processInvoker)
         {
             ExitConfiguration = ProcessExitConfiguration.WithMaxBufferedOutputBytes(

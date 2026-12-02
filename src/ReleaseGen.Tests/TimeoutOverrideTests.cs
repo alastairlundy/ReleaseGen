@@ -80,6 +80,31 @@ public class TimeoutOverrideTests
     }
 
     [Test]
+    public async Task An_override_above_the_manifest_cap_is_refused_before_any_stage_starts()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(TestManifest);
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new TestCommand(_manifestLoader, _invoker),
+                    "test",
+                    "--dry-run",
+                    "--timeout",
+                    "43201");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("A Stage timeout cannot exceed 43200 seconds");
+            await Assert.That(console).DoesNotContain("timeout: 30s");
+        });
+    }
+
+    [Test]
     public async Task A_stage_commands_timeout_beats_the_manifest_key_for_its_own_stage()
     {
         using TestWorkspace workspace = TestWorkspace.Create();

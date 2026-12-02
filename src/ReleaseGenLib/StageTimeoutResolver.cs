@@ -39,6 +39,13 @@ public static class StageTimeoutResolver
     public const int PublishDefaultTimeoutSeconds = 300;
 
     /// <summary>
+    /// The largest bound any channel may set, in whole seconds (twelve hours). Shared with the
+    /// Manifest's declared-value cap so a Timeout override cannot exceed what a Manifest may
+    /// declare. The resolver refuses larger values before building the forceful timeout policy.
+    /// </summary>
+    public const int MaxStageTimeoutSeconds = ManifestLoader.MaxStageTimeoutSeconds;
+
+    /// <summary>
     /// Resolves the effective exit configuration for one Stage. A Timeout override wins over
     /// the Manifest value, which wins over the Stage default. An explicit 0 on the winning
     /// channel means no bound (<see cref="ProcessTimeoutPolicy.None"/>); an absent value falls
@@ -47,7 +54,7 @@ public static class StageTimeoutResolver
     /// <param name="stage">The Stage being resolved.</param>
     /// <param name="manifestTimeoutSeconds">The Manifest's timeout in seconds, or null when the section omits the key.</param>
     /// <param name="overrideTimeoutSeconds">The command-line override in seconds, or null when none was given.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stage"/> is unknown, or the winning value is negative.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stage"/> is unknown, the winning value is negative, or it exceeds <see cref="MaxStageTimeoutSeconds"/>.</exception>
     public static ProcessExitConfiguration Resolve(
         StageKind stage,
         int? manifestTimeoutSeconds,
@@ -60,6 +67,14 @@ public static class StageTimeoutResolver
             // Only the winning channel must be sane; a lower-priority value that loses to a
             // valid override is never used.
             throw new ArgumentOutOfRangeException(null, seconds, "A Stage timeout cannot be negative; use 0 for no bound.");
+        }
+
+        if (seconds > MaxStageTimeoutSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(overrideTimeoutSeconds),
+                seconds,
+                $"A Stage timeout cannot exceed {MaxStageTimeoutSeconds} seconds; use 0 for no bound.");
         }
 
         ProcessTimeoutPolicy policy = seconds == 0

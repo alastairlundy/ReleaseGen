@@ -107,6 +107,27 @@ public class StageTimeoutResolverTests
     }
 
     [Test]
+    public async Task An_override_above_the_shared_cap_is_refused_before_a_child_starts()
+    {
+        // The resolver cap is the Manifest's declared-value cap, so neither channel can set a
+        // bound the other would refuse.
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Task.Run(() =>
+            StageTimeoutResolver.Resolve(
+                StageTimeoutResolver.StageKind.Build,
+                manifestTimeoutSeconds: null,
+                overrideTimeoutSeconds: StageTimeoutResolver.MaxStageTimeoutSeconds + 1)));
+
+        // The largest accepted bound still resolves with its full value.
+        ProcessExitConfiguration largest = StageTimeoutResolver.Resolve(
+            StageTimeoutResolver.StageKind.Build,
+            manifestTimeoutSeconds: null,
+            overrideTimeoutSeconds: StageTimeoutResolver.MaxStageTimeoutSeconds);
+
+        await Assert.That(largest.TimeoutPolicy.TimeoutThreshold.TotalSeconds)
+            .IsEqualTo((double)StageTimeoutResolver.MaxStageTimeoutSeconds);
+    }
+
+    [Test]
     public async Task The_resolved_configuration_propagates_timer_driven_exceptions()
     {
         // CliInvoke otherwise returns a canceled result for a fired timer, which a Stage

@@ -1,4 +1,4 @@
-﻿/*
+/*
     ReleaseGen
     Copyright (C) 2024-2026  Alastair Lundy
 
@@ -23,11 +23,14 @@ public static class RootCommandComposer
         RootCommand rootCommand = new(
             "Opinionated .NET CLI for building, packaging, and publishing .NET projects.");
 
-        // The library ships no console of its own, so the loader's advisory warnings reach the
-        // user through the CLI's warning line. This is the one place the CLI resolves the loader
-        // every stage command is handed, so one wiring covers the whole command surface.
-        ManifestLoader manifestLoader = services.GetRequiredService<ManifestLoader>();
-        manifestLoader.WarningSink = CliOutput.Warning;
+        // Commands take the registered abstraction, so a host-provided IManifestLoader stays in
+        // use. Only the default concrete loader has a warning sink; wiring it here reaches that
+        // registration without replacing the interface the commands receive.
+        IManifestLoader manifestLoader = services.GetRequiredService<IManifestLoader>();
+        if (services.GetService<ManifestLoader>() is { } defaultManifestLoader)
+        {
+            defaultManifestLoader.WarningSink = CliOutput.Warning;
+        }
 
         IProcessInvoker processInvoker = services.GetRequiredService<IProcessInvoker>();
         IBuildStageRunner buildStageRunner = services.GetRequiredService<IBuildStageRunner>();

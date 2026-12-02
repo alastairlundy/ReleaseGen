@@ -32,9 +32,10 @@ public sealed class ManifestLoader : IManifestLoader
     public const string ManifestFileName = "releasegen.json";
 
     /// <summary>
-    /// The largest Stage timeout the Manifest may declare, in whole seconds.
+    /// The largest Stage timeout any channel may set, in whole seconds (twelve hours). The
+    /// Manifest's declared values and the CLI's Timeout overrides share this one cap.
     /// </summary>
-    private const int MaxStageTimeoutSeconds = 43200;
+    public const int MaxStageTimeoutSeconds = 43200;
 
     /// <summary>
     /// Advisory thresholds: a declared Stage timeout under this many seconds, or at or above

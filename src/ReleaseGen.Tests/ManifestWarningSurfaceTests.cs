@@ -4,6 +4,10 @@ using ReleaseGen.Cli.Commands;
 namespace ReleaseGen.Tests;
 
 using System.CommandLine;
+using ReleaseGenLib;
+using ReleaseGenLib.Abstractions;
+using ReleaseGenLib.Extensions;
+using ReleaseGenLib.Models;
 
 /// <summary>
 /// The composed root - the wiring the shipped CLI runs - connects the loader's warning sink
@@ -43,6 +47,30 @@ public class ManifestWarningSurfaceTests
             await Assert.That(console).Contains(
                 "warning: the 'build' section sets 'timeout' to 0, leaving that Stage's children unbounded.");
         });
+    }
+
+    [Test]
+    public async Task A_host_supplied_loader_stays_injected_into_the_stage_commands()
+    {
+        ServiceCollection services = new();
+        services.AddReleaseGen();
+        HostManifestLoader? hostLoader = null;
+        services.AddSingleton<IManifestLoader>(provider =>
+            hostLoader = new HostManifestLoader(provider.GetRequiredService<ManifestLoader>()));
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest("""{ "targets": [], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            RootCommand root = RootCommandComposer.Compose(provider);
+            ParseResult parseResult = root.Parse(["build", "--dry-run"]);
+            await Assert.That(await parseResult.InvokeAsync()).IsEqualTo(0);
+        });
+
+        await Assert.That(hostLoader).IsNotNull();
+        await Assert.That(hostLoader!.LoadFromFileCalls).IsGreaterThan(0);
     }
 
     [Test]
@@ -94,5 +122,29 @@ public class ManifestWarningSurfaceTests
             // advisory timeout line specifically: an ordinary value prints none.
             await Assert.That(console).DoesNotContain("sets 'timeout'");
         });
+    }
+
+    private sealed class HostManifestLoader(IManifestLoader inner) : IManifestLoader
+    {
+        public int LoadFromFileCalls { get; private set; }
+
+        public Manifest Load(FileInfo? explicitManifestPath) => inner.Load(explicitManifestPath);
+
+        public FileInfo FindManifestFile(DirectoryInfo startDirectory) => inner.FindManifestFile(startDirectory);
+
+        public Manifest LoadFromDirectory(DirectoryInfo startDirectory) => inner.LoadFromDirectory(startDirectory);
+
+        public Manifest LoadFromFile(FileInfo manifestFile)
+        {
+            LoadFromFileCalls++;
+            return inner.LoadFromFile(manifestFile);
+        }
+
+        public Manifest Parse(string json) => inner.Parse(json);
+
+        public void Validate(Manifest manifest, FileInfo manifestFile) => inner.Validate(manifest, manifestFile);
+
+        public FileInfo ResolveProjectFile(string projectPath, string baseDirectory) =>
+            inner.ResolveProjectFile(projectPath, baseDirectory);
     }
 }

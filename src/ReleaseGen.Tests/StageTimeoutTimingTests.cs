@@ -49,30 +49,46 @@ public class StageTimeoutTimingTests
         await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
         {
             HangingChildInvoker invoker = new(_realInvoker);
-            Stopwatch stopwatch = Stopwatch.StartNew();
 
-            string console = await ConsoleCapture.CaptureAsync(async () =>
+            try
             {
-                int exitCode = await CliHarness.InvokeAsync(
-                    new TestCommand(_manifestLoader, invoker), "test");
+                Stopwatch stopwatch = Stopwatch.StartNew();
 
-                await Assert.That(exitCode).IsEqualTo(1);
-            });
+                string console = await ConsoleCapture.CaptureAsync(async () =>
+                {
+                    int exitCode = await CliHarness.InvokeAsync(
+                        new TestCommand(_manifestLoader, invoker), "test");
 
-            stopwatch.Stop();
+                    await Assert.That(exitCode).IsEqualTo(1);
+                });
 
-            // The grace period is assertion margin, not a longer child bound.
-            double ceiling = BoundSeconds + GraceSeconds(BoundSeconds);
+                stopwatch.Stop();
 
-            await Assert.That(invoker.ObservedExitConfiguration).IsNotNull();
-            await Assert.That(invoker.ObservedExitConfiguration!.CancellationThrowsException).IsTrue();
-            await Assert.That(console).Contains("test: Stage timeout:");
-            await Assert.That(console).Contains($"test Stage's {BoundSeconds}s bound");
-            await Assert.That(invoker.ObservedTimeout).IsNotNull();
-            await Assert.That(invoker.ObservedTimeout!.Elapsed.TotalSeconds).IsGreaterThan(BoundSeconds - 1d);
-            await Assert.That(invoker.ObservedTimeout.Elapsed.TotalSeconds).IsLessThan(ceiling);
-            await Assert.That(stopwatch.Elapsed.TotalSeconds).IsGreaterThan(BoundSeconds - 1d);
-            await Assert.That(stopwatch.Elapsed.TotalSeconds).IsLessThan(ceiling);
+                // The grace period is assertion margin, not a longer child bound.
+                double ceiling = BoundSeconds + GraceSeconds(BoundSeconds);
+
+                await Assert.That(invoker.ObservedExitConfiguration).IsNotNull();
+                await Assert.That(invoker.ObservedExitConfiguration!.CancellationThrowsException).IsTrue();
+                await Assert.That(console).Contains("test: Stage timeout:");
+                await Assert.That(console).Contains($"test Stage's {BoundSeconds}s bound");
+                await Assert.That(invoker.ObservedTimeout).IsNotNull();
+                await Assert.That(invoker.ObservedTimeout!.Elapsed.TotalSeconds).IsGreaterThan(BoundSeconds - 1d);
+                await Assert.That(invoker.ObservedTimeout.Elapsed.TotalSeconds).IsLessThan(ceiling);
+                await Assert.That(stopwatch.Elapsed.TotalSeconds).IsGreaterThan(BoundSeconds - 1d);
+                await Assert.That(stopwatch.Elapsed.TotalSeconds).IsLessThan(ceiling);
+
+                // Independent of the fired exception's elapsed time, the substituted child
+                // process must be gone: CliInvoke kills it forcefully at the bound.
+                await Assert.That(WaitForChildExit(invoker.ObservedTimeout!.ProcessId, 2000)).IsTrue();
+            }
+            finally
+            {
+                // Bounded cleanup: a child that somehow outlived the assertion is killed here.
+                if (invoker.ObservedTimeout is { } timeout)
+                {
+                    StopChildProcess(timeout.ProcessId);
+                }
+            }
         });
     }
 
@@ -86,6 +102,42 @@ public class StageTimeoutTimingTests
     }
 
     private static double GraceSeconds(int boundSeconds) => boundSeconds <= 30 ? 3d : 5d;
+
+    private static bool WaitForChildExit(int processId, int milliseconds)
+    {
+        try
+        {
+            using Process child = Process.GetProcessById(processId);
+            return child.WaitForExit(milliseconds);
+        }
+        catch (ArgumentException)
+        {
+            // No live process carries that id, so the child is already gone.
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
+    }
+
+    private static void StopChildProcess(int processId)
+    {
+        try
+        {
+            using Process child = Process.GetProcessById(processId);
+            if (!child.WaitForExit(1000))
+            {
+                child.Kill(entireProcessTree: true);
+            }
+        }
+        catch (ArgumentException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
 
     /// <summary>
     /// Delegates to the production CliInvoke invoker but substitutes a long-running OS child
