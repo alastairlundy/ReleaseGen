@@ -229,9 +229,10 @@ public sealed class RunCommand : Command
 
     /// <summary>
     /// Parses the chained run's repeatable <c>--timeout &lt;stage&gt;=&lt;seconds&gt;</c> values
-    /// into per-command overrides. Seconds are strict whole numbers: an absent flag leaves the
-    /// dictionary empty, an explicit 0 is a real no-bound override, and anything else is
-    /// refused before the chain starts. A repeated Stage token refreshes that Stage's value.
+    /// into per-command overrides. Seconds are strict whole numbers within the shared cap: an
+    /// absent flag leaves the dictionary empty, an explicit 0 is a real no-bound override, and
+    /// anything else - including a value above <see cref="StageTimeoutResolver.MaxStageTimeoutSeconds"/> -
+    /// is refused before the chain starts. A repeated Stage token refreshes that Stage's value.
     /// </summary>
     /// <returns>True when every value parsed; false when the caller must refuse the chain.</returns>
     private static bool TryParseTimeoutOverrides(
@@ -260,6 +261,13 @@ public sealed class RunCommand : Command
             {
                 refusal =
                     $"--timeout '{value}' names '{secondsText}' seconds for the {commandName} stage; provide whole seconds (0 means no bound).";
+                return false;
+            }
+
+            if (seconds > StageTimeoutResolver.MaxStageTimeoutSeconds)
+            {
+                refusal =
+                    $"--timeout '{value}' names '{seconds}' seconds for the {commandName} stage; a Stage timeout cannot exceed {StageTimeoutResolver.MaxStageTimeoutSeconds} seconds (0 means no bound).";
                 return false;
             }
 

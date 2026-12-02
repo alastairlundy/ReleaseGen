@@ -39,6 +39,19 @@ public class StageTimeoutValidationTests
     }
 
     [Test]
+    public async Task An_explicit_null_packaging_section_fails_validation_with_a_manifest_error()
+    {
+        // The section is optional by absence; an explicit null is a manifest mistake and must
+        // fail validation, not surface the loader's NullReferenceException.
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => ParseAndValidate(""" { "targets": [], "packaging": null } """));
+
+        await Assert.That(exception.Message).Contains("Manifest validation failed");
+        await Assert.That(exception.Message).Contains("'packaging' section");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
     public async Task A_negative_timeout_is_rejected_naming_the_offending_value()
     {
         ManifestException exception = Capture.Exception<ManifestException>(

@@ -242,6 +242,12 @@ public sealed class ManifestLoader : IManifestLoader
             ValidateStageTimeout("test", manifest.Test.Timeout, manifestPath);
         }
 
+        if (manifest.Packaging is null)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the 'packaging' section in {ManifestFileName} is null; provide an object or omit the key.");
+        }
+
         ValidateStageTimeout("packaging", manifest.Packaging.Timeout, manifestPath);
         ValidateStageTimeout("publish", manifest.Publish.Timeout, manifestPath);
     }

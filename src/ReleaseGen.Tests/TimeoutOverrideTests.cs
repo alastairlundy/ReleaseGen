@@ -320,6 +320,42 @@ public class TimeoutOverrideTests
     }
 
     [Test]
+    public async Task An_override_above_the_cap_is_refused_by_the_chain_before_any_stage_starts()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(ChainManifest);
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            StageContext.Reset();
+
+            try
+            {
+                string console = await ConsoleCapture.CaptureAsync(async () =>
+                {
+                    int exitCode = await CliHarness.InvokeAsync(
+                        new RunCommand(_manifestLoader, _invoker, _buildStageRunner),
+                        "run",
+                        "--dry-run",
+                        "--timeout",
+                        "build=43201");
+
+                    await Assert.That(exitCode).IsEqualTo(1);
+                });
+
+                // One line naming the cap, and no plan at all: the chain refuses before its
+                // first stage rather than forwarding a value a stage would reject later.
+                await Assert.That(console).Contains("43200");
+                await Assert.That(console).DoesNotContain("timeout:");
+            }
+            finally
+            {
+                StageContext.Reset();
+            }
+        });
+    }
+
+    [Test]
     public async Task A_value_that_is_not_whole_seconds_is_refused_before_any_stage_starts()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
