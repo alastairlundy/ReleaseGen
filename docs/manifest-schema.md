@@ -11,7 +11,7 @@ The Manifest is the root configuration file that drives every stage of a Release
 - The file is discovered by walking up from the current directory to the repository root, stopping at the first `releasegen.json`.
 
 ## Sections
-Keys are organized into one section per stage: `targets`, `build`, `test`, `publish`.
+Keys are organized into one section per stage: `targets`, `build`, `test`, `publish`, and `packaging`.
 
 ### Root keys
 
@@ -21,6 +21,7 @@ Keys are organized into one section per stage: `targets`, `build`, `test`, `publ
 | `build` | object | Yes | The build section: preset, runtime identifiers, per-key flag overrides. |
 | `test` | object | No | The test section. Absent means the test gate passes with a warning. |
 | `publish` | object | Yes | The publish section: NuGet source URLs and the standing answer for duplicate pushes. |
+| `packaging` | object | No | The packaging section: the packaging Stage's timeout. |
 
 ### `targets` entries
 
@@ -71,8 +72,8 @@ The artifact kind vocabulary is exactly:
 | Kind | Produced by |
 |------|-------------|
 | `executables` | The build stage: release binaries and their archives. |
-| `lib-package` | The package stage: a library NuGet package. |
-| `tool-package` | The package stage: a dotnet tool NuGet package. |
+| `lib-package` | The packaging Stage: a library NuGet package. |
+| `tool-package` | The packaging Stage: a dotnet tool NuGet package. |
 
 ReleaseGen evaluates each target's project file with MSBuild to read its **expanded** properties, never raw project text, and cross-checks them against the declared kinds:
 
@@ -96,6 +97,7 @@ ReleaseGen never passes `PackAsTool` as a build switch. The project file stays a
 | `readyToRun` | bool | No | Per-key override: publish ready-to-run. |
 | `selfContained` | bool | No | Per-key override: self-contained deployment. |
 | `singleFile` | bool | No | The single-file opt-out key: `false` disables the single-file defaults; absent leaves the OS rules in force. |
+| `timeout` | int | No | The build Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
 
 The bool keys are tri-state. Absent means the Manifest does not override the preset default. An explicit key always beats the selected preset. See [build presets](presets.md) and [single-file rules](single-file-rules.md).
 
@@ -104,6 +106,7 @@ The bool keys are tri-state. Absent means the Manifest does not override the pre
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
 | `projects` | string[] | Yes | The named test projects. Empty means the test stage runs `dotnet test` from the current directory. |
+| `timeout` | int | No | The test Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
 
 Declaring this section arms the test gate. Publishing blocks when the test stage exits nonzero. Omitting it makes the gate pass by default with a warning.
 
@@ -113,6 +116,7 @@ Declaring this section arms the test gate. Publishing blocks when the test stage
 |-----|------|----------|---------|
 | `sources` | string[] | Yes | The NuGet source URLs to publish to. Empty means the nuget.org default. A blank entry fails with an error naming its position. |
 | `skipDuplicates` | bool | No (default `false`) | The standing answer for duplicate pushes: `true` skips a push the source declares a duplicate instead of failing the stage. |
+| `timeout` | int | No | The publish Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
 
 The section lists sources only; credentials never live on disk.
 
@@ -129,6 +133,39 @@ The section lists sources only; credentials never live on disk.
   ```
 
   Equal explicit values never conflict, and an absent channel on either side is never a conflict. See the [command reference](commands.md#publish).
+
+### `packaging` section
+
+| Key | Type | Required | Meaning |
+|-----|------|----------|---------|
+| `timeout` | int | No | The packaging Stage's timeout in whole seconds, covering every target's pack child. See [Stage timeouts](#stage-timeouts). |
+
+The section is optional, and `timeout` is its only key: any other member fails strict parse like any unknown field. The packaging Stage is the Stage `releasegen package` runs; the Manifest and these docs name the Stage `packaging` while the command keeps its `package` spelling.
+
+### Stage timeouts
+
+The `build`, `test`, `packaging`, and `publish` sections each carry one optional `timeout` key naming that Stage's bound in whole seconds - the same unit the command line uses. The bound applies to every child process the Stage spawns, not to the Stage as a whole, and a dry run prints the resolved bound with each planned command (see the [command reference](commands.md#dry-run)).
+
+- **Absent key.** the Manifest does not override that Stage: the bound then comes from the command line when an override was given, and otherwise from the Stage's Timeout default. An absent key is never read as `0`.
+- **`0` means no bound.** `0` is the legal spelling for an unbounded Stage. It leaves that Stage's children unbounded and produces a warning naming the section, for example `Manifest validation warning: the 'build' section sets 'timeout' to 0, leaving that Stage's children unbounded.`
+- **Allowed range.** a declared value must be `0` through `43200` (twelve hours). A negative value or one above the cap fails Manifest validation naming the section, the value, and the allowed range:
+
+  ```
+  error: Manifest validation failed: the 'test' section declares 'timeout' of 43201 seconds, which is outside the allowed 0 through 43200 range.
+  ```
+
+- **Advisory warnings.** a nonzero value under `60` seconds and a value at or above `3600` seconds each produce one warning naming the section, the value, and the threshold, for example `Manifest validation warning: the 'publish' section sets 'timeout' to 30 seconds, under the 60-second advisory threshold.` All three warning classes are advisory: none blocks the load or the run.
+- **Precedence.** a Stage's bound resolves once per Stage, in this order: the command line's Timeout override, then the Manifest's `timeout` key, then the Stage's Timeout default (specified in code). An explicit `0` from any channel means no bound. The override forms are documented in the [command reference](commands.md).
+- **Targets carry no `timeout` key.** a `timeout` inside a `targets` entry fails strict parse naming the key. The bound lives in the Stage's section only, and the packaging section's value covers every target's pack child.
+
+The Timeout defaults, used only when neither the command line nor the Manifest names a bound:
+
+| Stage | Timeout default (seconds) |
+|-------|---------------------------|
+| build | 600 |
+| test | 600 |
+| packaging | 300 |
+| publish | 300 |
 
 ## Example
 

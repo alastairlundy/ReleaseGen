@@ -10,6 +10,7 @@ ReleaseGen ships six commands: five stage commands plus the chained run. The too
 - **`--quiet` with `--verbose`.** an error, not an ambiguity. The command fails with one line naming the conflict plus the hint line, and exits 1 before any stage work starts rather than silently choosing an output mode.
 - **The hint line.** every failure outside `--verbose` gains one `hint:` line, "run with --verbose for full detail", naming the flag at the point of failure. Under `--verbose` the hint is dropped, and the run is already in full detail. `init` registers no `--verbose`, so its errors carry their own next step instead.
 - **`--dry-run`.** accepted by every stage command and the chained run (not by `init`). The stage prints its would-be actions and writes nothing anywhere; see [Dry run](#dry-run).
+- **`--timeout`.** accepted by every stage command and the chained run (not by `init`), in two forms: `--timeout <seconds>` on a stage command sets the bound for the Stage it runs, and the repeatable `--timeout <stage>=<seconds>` on the chained run sets one bound per named Stage. Both take whole seconds, with `0` meaning no bound, and both override the Manifest for that invocation only; see [Stage timeouts](manifest-schema.md#stage-timeouts).
 - **Exit codes.** `0` on success, `1` on any failure. Errors are one-line messages naming the offending thing.
 - **Output routing.** MSBuild diagnostic lines (the shape the SDK's IL3000-family analyzer warnings arrive in) and all stderr lines surface as warnings so they survive `--quiet`.
 
@@ -19,6 +20,7 @@ ReleaseGen ships six commands: five stage commands plus the chained run. The too
 
 - **Zero writes.** nothing is written anywhere, including the `release/` tree (no stale-output cleanup, no publish folders, no archives, no packages) and `TestResults/`. Archives and package contents stay invisible. The report describes them instead of producing them.
 - **One plan, both modes.** each spawned command appears as the exact command line a real run would execute, with one `  artifact: <path>` line under it for each artifact the command writes or pushes. Side effects a real run guards at run time (for example archiving a publish output folder) print as `(<command line>) (conditional: <guard>)`, so the report may describe work a real run would later skip.
+- **The resolved timeout prints.** each planned command's entry ends with the Stage's resolved bound as one `timeout: <seconds>s` line, for example `timeout: 600s`, or `timeout: none` when the resolved bound is no bound, so the plan states the bound each Stage's children would run under before any of them starts. A real run prints the same line. See [Stage timeouts](manifest-schema.md#stage-timeouts).
 - **Publish prints the gate consult.** instead of running tests, publish prints the would-be gate consult (`tests would run for: …`) naming the test projects a real run's gate would execute, then the would-be pushes with the API key redacted. A dry run needs no API key.
 - **Publish mirrors the skip decision.** each source prints the resolved skip mode a real run would push under (with `--skip-duplicate` shown in the planned command line when skipping is enabled), and conflicting skip channels print the same conflict line a real run would. See [Duplicate pushes](#publish).
 - **Exit code is manifest validation only.** a valid manifest exits `0`; a manifest that fails validation (or an unknown preset) exits `1`. No other condition can fail a dry run.
@@ -72,7 +74,7 @@ releasegen init [--preset <name>] [--overwrite] [--interactive]
 | Library-shaped project with expanded `PackAsTool=true` | a `targets` entry with the `tool-package` kind |
 | Packable library (the SDK's default `IsPackable`) | a `targets` entry with the `lib-package` kind |
 
-Package-kind-only targets are seeded without an `archiveFormats` key. The package stage's product is never archived. Every seeded project path is relative to the Manifest's directory and uses forward slashes, so the file reads the same on any machine.
+Package-kind-only targets are seeded without an `archiveFormats` key. The packaging Stage's product is never archived. Every seeded project path is relative to the Manifest's directory and uses forward slashes, so the file reads the same on any machine.
 
 **Warnings and fallback**
 
@@ -115,13 +117,14 @@ Builds release binaries. The stage runs `dotnet publish -c Release -r <rid>` onc
 `.tar.gz`, or `.tar.xz`). With no `archiveFormats` key the default set resolves per rid class: zip for Windows-class and portable `any-*` rids, zip plus tar.gz for Unix-based rids. `tar.xz` is opt-in and never a default. Output stays local, and nothing is uploaded.
 
 ```
-releasegen build [--preset <name>] [--rids <rids>] [--dry-run] [--verbose]
+releasegen build [--preset <name>] [--rids <rids>] [--timeout <seconds>] [--dry-run] [--verbose]
 ```
 
 | Flag | Effect |
 |------|--------|
 | `--preset <name>` | Overrides the Manifest's `build.preset` for this invocation only. Never writes the Manifest. |
 | `--rids <rids>` | Builds a comma-separated subset of the Manifest's `runtimeIdentifiers` for this invocation only, for example `--rids win-x64,win-arm64`. Entries are matched case-insensitively and de-duplicated, and output paths use the Manifest's spelling. The subset can only narrow what the Manifest declares. It never adds a rid the Manifest does not name. An empty value, a blank entry, or a value outside the Manifest's set is refused with an error naming the value (blank entries name their position) and the Manifest's set, exit 1, before any publish is planned. Never writes the Manifest. |
+| `--timeout <seconds>` | Overrides the build Stage's timeout for this invocation in whole seconds, `0` meaning no bound. It beats the Manifest's `build.timeout` key and the build default, applies only to the build Stage, and never writes the Manifest. A negative value is refused with a one-line error. See [Stage timeouts](manifest-schema.md#stage-timeouts). |
 | `--dry-run` | Prints each publish and archive the stage would run, writes nothing under `release/`, and exits on Manifest validation alone. See [Dry run](#dry-run). |
 | `--verbose` | Shows each publish's command line, its raw output, and its cause line during a real run. Errors print without the hint line. Cannot be combined with `--quiet`. See [Verbose](#verbose). |
 
@@ -146,26 +149,28 @@ An `xz` run that exits nonzero fails the stage in the same shape, naming the too
 Runs `dotnet test` on the projects the Manifest's test section names, or once from the current directory when the section lists none. A declared section that exits nonzero fails the stage, so a chained run aborts before publish and the test gate blocks publish. A Manifest with no test section warns and exits 0. The test gate passes by default. Named projects run fail-fast. The first nonzero exit stops the stage.
 
 ```
-releasegen test [--dry-run] [--verbose]
+releasegen test [--timeout <seconds>] [--dry-run] [--verbose]
 ```
 
 | Flag | Effect |
 |------|--------|
+| `--timeout <seconds>` | Overrides the test Stage's timeout for this invocation in whole seconds, `0` meaning no bound. It beats the Manifest's `test.timeout` key and the test default, applies only to the test Stage, and never writes the Manifest. A negative value is refused with a one-line error. See [Stage timeouts](manifest-schema.md#stage-timeouts). |
 | `--dry-run` | Prints the `dotnet test` invocation(s) a real run would start, runs no tests, writes no `TestResults/`, and exits on Manifest validation alone. See [Dry run](#dry-run). |
 | `--verbose` | Shows each `dotnet test` command line, its raw output, and its cause line during a real run. Errors print without the hint line. Cannot be combined with `--quiet`. See [Verbose](#verbose). |
 
 ## `package`
 
-Runs `dotnet pack -c Release -o <output>` once per declared package kind per target, producing exactly the artifact kinds each target declares and nothing more. No inference from project file type. A kind is produced because the Manifest declares it, never because a csproj looks like one. Output lands under `release/packages/lib/<project-name>/` for `lib-package` and `release/packages/tool/<project-name>/` for `tool-package`. The `executables` kind is the build stage's product and is skipped here, never failed on.
+Runs `dotnet pack -c Release -o <output>` once per declared package kind per target, producing exactly the artifact kinds each target declares and nothing more. No inference from project file type. A kind is produced because the Manifest declares it, never because a csproj looks like one. Output lands under `release/packages/lib/<project-name>/` for `lib-package` and `release/packages/tool/<project-name>/` for `tool-package`. The `executables` kind is the build stage's product and is skipped here, never failed on. This is the packaging Stage; the command name stays `releasegen package`.
 
 Validation before any stage runs converts the broken-tool-package outcome into a named fix. A target declaring `tool-package` whose project does not evaluate to `PackAsTool=true` fails Manifest validation with an error naming the target, the project, and the property to set in the project's MSBuild properties (the `.csproj` or an imported props file such as `Directory.Build.props`). The property is read expanded, and ReleaseGen never passes the switch itself. See the [manifest schema](manifest-schema.md).
 
 ```
-releasegen package [--dry-run] [--verbose]
+releasegen package [--timeout <seconds>] [--dry-run] [--verbose]
 ```
 
 | Flag | Effect |
 |------|--------|
+| `--timeout <seconds>` | Overrides the packaging Stage's timeout for this invocation in whole seconds, `0` meaning no bound. It beats the Manifest's `packaging.timeout` key and the packaging default, applies only to the packaging Stage, and never writes the Manifest. A negative value is refused with a one-line error. See [Stage timeouts](manifest-schema.md#stage-timeouts). |
 | `--dry-run` | Prints the `dotnet pack` invocation(s) a real run would start, writes nothing under `release/packages/`, and exits on Manifest validation alone. See [Dry run](#dry-run). |
 | `--verbose` | Shows each `dotnet pack` command line, its raw output, and its cause line during a real run. Errors print without the hint line. Cannot be combined with `--quiet`. See [Verbose](#verbose). |
 
@@ -174,13 +179,14 @@ releasegen package [--dry-run] [--verbose]
 Pushes each target's declared package kinds with `dotnet nuget push` in Manifest target order to the resolved sources: the Manifest's `publish.sources`, or nuget.org when the list is empty. Before the first push the stage consults the test gate. A blocked outcome stops the stage before any network call, and an absent test section proceeds with a warning. A standalone `publish` consults the gate by running the test stage itself, so the gate cannot be bypassed by separate invocations. The full push list is collected before the first push, so a missing package fails the stage with no partial upload.
 
 ```
-releasegen publish [--api-key <key>] [--skip-duplicate] [--dry-run] [--verbose]
+releasegen publish [--api-key <key>] [--skip-duplicate] [--timeout <seconds>] [--dry-run] [--verbose]
 ```
 
 | Flag | Effect |
 |------|--------|
 | `--api-key <key>` | The NuGet API key. Falls back to the `NUGET_API_KEY` environment variable. The Manifest is never consulted for keys, and no key ever lives on disk. |
 | `--skip-duplicate` | Skip a push the source declares a duplicate instead of failing the stage. Overrides `publish.skipDuplicates` for this invocation; a conflict with the Manifest prints one line to standard error and this switch wins. |
+| `--timeout <seconds>` | Overrides the publish Stage's timeout for this invocation in whole seconds, `0` meaning no bound. It beats the Manifest's `publish.timeout` key and the publish default, applies only to the publish Stage, and never writes the Manifest. A negative value is refused with a one-line error. See [Stage timeouts](manifest-schema.md#stage-timeouts). |
 | `--dry-run` | Prints the would-be gate consult (the test projects the gate would run) and the would-be pushes, runs no tests, writes no `TestResults/`, pushes nothing, and needs no API key. See [Dry run](#dry-run). |
 | `--verbose` | Shows each `dotnet nuget push` command line (key redacted), its raw output, and its cause line during a real run, and forwards to the test gate consult. Errors print without the hint line. Cannot be combined with `--quiet`. See [Verbose](#verbose). |
 
@@ -219,16 +225,17 @@ note: publish: dry run: source 'https://api.nuget.org/v3/index.json': resolved s
 
 ## `run`
 
-The chained run executes the stages the Manifest names in Manifest order: `build`, `test`, `package`, `publish`, aborting at the first failed stage and reporting each skipped unnamed stage with a console note. Stage selection follows the Manifest. Build always runs; test is named by a declared test section; package and publish are named by targets declaring package kinds. The test stage's gate outcome is carried to publish within the chain, so tests never run twice. Under `--dry-run` the chain forwards the flag to every named stage, so the report walks the whole pipeline stage by stage and writes nothing. Under `--verbose` the chain forwards that flag the same way, so every named stage runs in full detail. Stage-specific flags forward the same way: `--preset` reaches build, and `--skip-duplicate` reaches publish, so a chained run and a separate `releasegen publish` resolve one skip decision.
+The chained run executes the stages the Manifest names in Manifest order: `build`, `test`, `packaging`, `publish` (the packaging Stage runs through the `package` command), aborting at the first failed stage and reporting each skipped unnamed stage with a console note. Stage selection follows the Manifest. Build always runs; test is named by a declared test section; packaging and publish are named by targets declaring package kinds. The test stage's gate outcome is carried to publish within the chain, so tests never run twice. Under `--dry-run` the chain forwards the flag to every named stage, so the report walks the whole pipeline stage by stage and writes nothing, printing each Stage's resolved `timeout:` line. Under `--verbose` the chain forwards that flag the same way, so every named stage runs in full detail. Stage-specific flags forward the same way: `--preset` reaches build, `--skip-duplicate` reaches publish, and `--timeout` reaches the Stage it names, so a chained run and a separate invocation of that stage command resolve one bound.
 
 ```
-releasegen run [--preset <name>] [--skip-duplicate] [--dry-run] [--verbose]
+releasegen run [--preset <name>] [--skip-duplicate] [--timeout <stage>=<seconds>] [--dry-run] [--verbose]
 ```
 
 | Flag | Effect |
 |------|--------|
 | `--preset <name>` | Overrides the Manifest's `build.preset` for this invocation only, forwarded to the build stage. Never writes the Manifest. |
 | `--skip-duplicate` | Forwarded to the publish stage: skip a push the source declares a duplicate instead of failing the stage. Overrides `publish.skipDuplicates` for this invocation; a conflict with the Manifest prints one line to standard error and this switch wins. Reaches only the publish stage, and only when the chain names it. |
+| `--timeout <stage>=<seconds>` | Sets one named Stage's timeout for this invocation in whole seconds, `0` meaning no bound, forwarded to that stage command as its own `--timeout <seconds>`. It beats the Manifest's `timeout` key and the Stage's default, and never writes the Manifest. Repeatable to set several Stages in one invocation; a repeated Stage token refreshes that Stage's value. Stage tokens are `build`, `test`, `package`, and `publish`, and `packaging` is accepted as an alias for the packaging Stage. An unknown Stage token or a value that is not whole seconds is refused with a one-line error before any stage starts. See [Stage timeouts](manifest-schema.md#stage-timeouts). |
 | `--dry-run` | Forwards to every named stage: the chain prints each stage's would-be actions and writes nothing anywhere, exiting on Manifest validation alone. See [Dry run](#dry-run). |
 | `--verbose` | Forwards to every named stage: each stage prints its command lines, raw output, and cause lines as it runs. Errors print without the hint line. Cannot be combined with `--quiet`. See [Verbose](#verbose). |
 
