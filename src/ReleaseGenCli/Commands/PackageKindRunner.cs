@@ -7,6 +7,7 @@
     file, You can obtain one at http://mozilla.org/MPL/2.0/.
 */
 
+using CliInvoke.Core.Exceptions;
 using ReleaseGen.Cli.Exceptions;
 
 namespace ReleaseGen.Cli.Commands;
@@ -31,7 +32,8 @@ namespace ReleaseGen.Cli.Commands;
 /// </summary>
 public sealed class PackageKindRunner
 {
-    private readonly PlannedCommandRunner _plannedCommandRunner;
+    private readonly IProcessInvoker _processInvoker;
+    private readonly ProcessExitConfiguration _exitConfiguration;
 
     /// <summary>
     /// Creates the packaging Stage's runner.
@@ -39,14 +41,13 @@ public sealed class PackageKindRunner
     /// <param name="processInvoker">The CliInvoke invoker behind spawned pack records.</param>
     /// <param name="exitConfiguration">
     /// The packaging Stage's resolved configuration - the caller resolves it from
-    /// <see cref="StageTimeoutResolver"/> so the bound comes from one home.
+    /// <see cref="StageTimeoutResolver"/> so the bound comes from one home. It is handed to
+    /// every Target's pack child individually, not spread across the Stage as one deadline.
     /// </param>
     public PackageKindRunner(IProcessInvoker processInvoker, ProcessExitConfiguration exitConfiguration)
     {
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker)
-        {
-            ExitConfiguration = exitConfiguration,
-        };
+        _processInvoker = processInvoker;
+        _exitConfiguration = exitConfiguration;
     }
 
     /// <summary>
@@ -117,8 +118,31 @@ public sealed class PackageKindRunner
                 $"package: this pack produces the '{kind}' artifact for '{projectName}'; a nonzero exit fails the stage naming the target, kind, and exit code.",
         };
 
-        BufferedProcessResult? result = await _plannedCommandRunner.RunAsync(
-            command, runMode, writeLine, cancellationToken, writeDiagnosisLine).ConfigureAwait(true);
+        // One runner per pack child, each carrying the packaging Stage's resolved bound, so
+        // every Target's child is bounded on its own rather than against a Stage-wide clock.
+        PlannedCommandRunner packRunner = new(_processInvoker)
+        {
+            ExitConfiguration = _exitConfiguration,
+        };
+
+        BufferedProcessResult? result;
+        try
+        {
+            result = await packRunner.RunAsync(
+                command, runMode, writeLine, cancellationToken, writeDiagnosisLine).ConfigureAwait(true);
+        }
+        catch (CliInvokeTimeoutException)
+        {
+            // A timer firing is the packaging Stage's bound, not a user cancellation: name the
+            // Stage, the child, and the bound, then fail through the nonzero-exit exception.
+            throw new PackageStageException(
+                $"package: Stage timeout: the 'dotnet pack' child for target '{projectName}' with kind '{kind}' timed out at the packaging Stage's {StageTimeoutResolver.FormatBound(_exitConfiguration)} bound.");
+        }
+        catch (OperationCanceledException)
+        {
+            // A caller-requested cancellation is not a Stage timeout and keeps its path.
+            throw;
+        }
 
         if (result is null)
         {

@@ -9,6 +9,8 @@
 
 namespace ReleaseGen.Cli.Commands;
 
+using CliInvoke.Core.Exceptions;
+
 /// <summary>
 /// The test stage: <c>dotnet test</c> through CliInvoke on the projects the manifest's
 /// test section names, or once from the current directory when the section lists none.
@@ -21,7 +23,8 @@ namespace ReleaseGen.Cli.Commands;
 /// <c>TestResults/</c>, and exits on manifest validation alone. A real run under
 /// <c>--verbose</c> shows the invocation's command line, its raw output, and the record's
 /// cause line; <c>--quiet</c> together with <c>--verbose</c> fails with the conflict error
-/// before the stage starts.
+/// before the stage starts. <c>--timeout &lt;seconds&gt;</c> overrides the test Stage's bound
+/// for this invocation only, taking precedence over the manifest and the default.
 /// The stage records its gate outcome for the publish stage to consume;
 /// there is no runner-override key or gate-forcing flag.
 /// </summary>
@@ -46,8 +49,10 @@ public sealed class TestCommand : Command
 
         Option<bool> dryRunOption = CliOptions.CreateDryRun();
         Option<bool> verboseOption = CliOptions.CreateVerbose();
+        Option<int?> timeoutOption = CliOptions.CreateTimeout();
         Add(dryRunOption);
         Add(verboseOption);
+        Add(timeoutOption);
 
         SetAction(async (parseResult, cancellationToken) =>
         {
@@ -76,15 +81,16 @@ public sealed class TestCommand : Command
                     return 0;
                 }
 
-                // The runner's bound is the test Stage's resolved timeout - the Manifest's
-                // declared value over the test default - so the plan and any executed child
-                // both run under the one configuration the resolver produced.
+                // The runner's bound is the test Stage's resolved timeout - a command-line
+                // override over the Manifest's declared value over the test default - so the
+                // plan and any executed child both run under the one configuration the
+                // resolver produced.
                 _plannedCommandRunner = new PlannedCommandRunner(processInvoker)
                 {
                     ExitConfiguration = StageTimeoutResolver.Resolve(
                         StageTimeoutResolver.StageKind.Test,
                         manifest.Test.Timeout,
-                        overrideTimeoutSeconds: null),
+                        overrideTimeoutSeconds: parseResult.GetValue(timeoutOption)),
                 };
 
                 int exitCode = await RunTestsAsync(
@@ -114,6 +120,22 @@ public sealed class TestCommand : Command
                 TestGateResult gateResult = TestGateResult.FromStage(exitCode, hasTestSection: true);
 
                 return gateResult.Outcome == TestGateOutcome.Passed ? 0 : 1;
+            }
+            catch (CliInvokeTimeoutException)
+            {
+                // A fired Stage bound is reported as a timeout, not as the cancellation it is
+                // implemented with inside CliInvoke. This outer catch is the fallback for a
+                // timeout raised outside a planned test child; the child-level catch below adds
+                // the project detail when the timed-out child is known.
+                CliOutput.Error(
+                    $"test: Stage timeout: a 'dotnet test' child timed out at the test Stage's {StageTimeoutResolver.FormatBound(_plannedCommandRunner.ExitConfiguration)} bound.");
+                return 1;
+            }
+            catch (OperationCanceledException ex)
+            {
+                // A user cancellation keeps its existing error-and-1 path and never reads as a timeout.
+                CliOutput.Error(ex.Message);
+                return 1;
             }
             catch (Exception ex)
             {
@@ -196,8 +218,30 @@ public sealed class TestCommand : Command
 
         // The runner surfaces the record's cause line only after a real run has verified
         // something; CliOutput.Cause prints it under --verbose and drops it otherwise.
-        BufferedProcessResult? result = await _plannedCommandRunner.RunAsync(
-            command, runMode, CliOutput.Note, cancellationToken, CliOutput.Cause).ConfigureAwait(true);
+        BufferedProcessResult? result;
+        try
+        {
+            result = await _plannedCommandRunner.RunAsync(
+                command, runMode, CliOutput.Note, cancellationToken, CliOutput.Cause).ConfigureAwait(true);
+        }
+        catch (CliInvokeTimeoutException)
+        {
+            // The test Stage's bound fired: report the Stage, the child, and the bound, and
+            // fail through the same exit-1 path a nonzero test exit uses. A timed-out test
+            // Stage is a failed test Stage, so the publish gate still sees a failure.
+            string child = project is null
+                ? "the 'dotnet test' child from the current directory"
+                : $"the 'dotnet test' child for project '{project}'";
+            CliOutput.Error(
+                $"test: Stage timeout: {child} timed out at the test Stage's {StageTimeoutResolver.FormatBound(_plannedCommandRunner.ExitConfiguration)} bound.");
+            return 1;
+        }
+        catch (OperationCanceledException ex)
+        {
+            // A user cancellation keeps its existing path and never reads as a timeout.
+            CliOutput.Error(ex.Message);
+            return 1;
+        }
 
         if (result is null)
         {

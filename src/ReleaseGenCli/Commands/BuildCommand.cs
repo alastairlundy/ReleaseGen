@@ -26,7 +26,9 @@ using System.Diagnostics.CodeAnalysis;
 /// <c>release/</c> tree), and exits on manifest validation alone. <c>--verbose</c> is the
 /// other half of the record's audience: a real run under it shows each spawned command line,
 /// its raw output, and the record's cause line, and combining it with <c>--quiet</c> fails
-/// with the conflict error before the stage starts. Output stays local under
+/// with the conflict error before the stage starts. <c>--timeout &lt;seconds&gt;</c> overrides
+/// the build Stage's bound for this invocation only, taking precedence over the manifest and
+/// the default. Output stays local under
 /// <c>release/&lt;rid&gt;/&lt;project-name&gt;/</c> with per-target archives beside the rid
 /// folders - nothing is uploaded.
 /// </summary>
@@ -54,11 +56,13 @@ public sealed class BuildCommand : Command
 
         Option<bool> dryRunOption = CliOptions.CreateDryRun();
         Option<bool> verboseOption = CliOptions.CreateVerbose();
+        Option<int?> timeoutOption = CliOptions.CreateTimeout();
 
         Add(presetOption);
         Add(ridsOption);
         Add(dryRunOption);
         Add(verboseOption);
+        Add(timeoutOption);
 
         SetAction(async (parseResult, cancellationToken) =>
         {
@@ -127,6 +131,7 @@ public sealed class BuildCommand : Command
                     ManifestDirectory = manifestFile.Directory ?? new DirectoryInfo(Environment.CurrentDirectory),
                     Preset = preset,
                     ManifestTimeoutSeconds = manifest.Build.Timeout,
+                    TimeoutOverrideSeconds = parseResult.GetValue(timeoutOption),
                     RuntimeIdentifierSubset = ridSubset,
                     OutputRoot = new DirectoryInfo(Path.Combine(Environment.CurrentDirectory, "release")),
                     WriteLine = RouteStdoutLine,

@@ -4,6 +4,7 @@ namespace ReleaseGenLib;
 
 using System.Linq;
 using CliInvoke.Core;
+using CliInvoke.Core.Exceptions;
 using Abstractions;
 using Models;
 
@@ -172,9 +173,26 @@ public sealed class BuildStageRunner : IBuildStageRunner
                         $"build: this publish targets '{target.Project}' for runtime identifier '{rid}'; a nonzero exit stops the stage at the first failing target and rid.",
                 };
 
-                BufferedProcessResult? result = await plannedCommandRunner.RunAsync(
-                    publishCommand, request.RunMode, request.WriteLine, cancellationToken,
-                    request.WriteDiagnosisLine).ConfigureAwait(false);
+                BufferedProcessResult? result;
+                try
+                {
+                    result = await plannedCommandRunner.RunAsync(
+                        publishCommand, request.RunMode, request.WriteLine, cancellationToken,
+                        request.WriteDiagnosisLine).ConfigureAwait(false);
+                }
+                catch (CliInvokeTimeoutException)
+                {
+                    // A timer firing is a Stage timeout, never a user cancellation. Name the
+                    // Stage, the child, and the bound, then fail through the same fail-fast
+                    // exception the nonzero-exit path uses; no new exit code is introduced.
+                    throw new BuildStageException(
+                        $"build: Stage timeout: the 'dotnet publish' child for target '{target.Project}' with runtime identifier '{rid}' timed out at the build Stage's {StageTimeoutResolver.FormatBound(plannedCommandRunner.ExitConfiguration)} bound.");
+                }
+                catch (OperationCanceledException)
+                {
+                    // A caller-requested cancellation is not a timeout: let it keep its path.
+                    throw;
+                }
 
                 // The dry-run report printed the plan; nothing ran, so there is no result to
                 // replay or fail on.

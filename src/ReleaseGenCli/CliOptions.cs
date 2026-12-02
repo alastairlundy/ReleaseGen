@@ -51,4 +51,50 @@ public static class CliOptions
             Description =
                 "Show each spawned command line, its raw output, and a ReleaseGen cause line during a real run. Errors print without the hint line. Cannot be combined with --quiet.",
         };
+
+    /// <summary>
+    /// The one flag spelling shared by the chained run's repeatable form and every stage
+    /// command's single form. Both forms come from this class, so the flag cannot drift into
+    /// per-Stage spellings such as <c>--build-timeout</c>.
+    /// </summary>
+    private const string TimeoutOptionName = "--timeout";
+
+    /// <summary>
+    /// The part of the Timeout override description both forms share: whole seconds, matching
+    /// the Manifest, with 0 as the explicit no-bound spelling and precedence over the Manifest
+    /// and the Timeout default.
+    /// </summary>
+    private const string TimeoutDescription =
+        "Override a Stage's timeout for this invocation in whole seconds (0 means no bound). Takes precedence over the manifest and the default.";
+
+    /// <summary>
+    /// The per-command-instance Timeout override for one stage command: a single whole-seconds
+    /// value applying only to the Stage that command runs. Nullable so an absent flag stays
+    /// absent and the resolver falls through to the Manifest and the Timeout default, while an
+    /// explicit 0 reaches the resolver as a real no-bound override.
+    /// </summary>
+    /// <returns>A fresh <c>--timeout</c> option for one stage command.</returns>
+    public static Option<int?> CreateTimeout() =>
+        new(TimeoutOptionName)
+        {
+            Description = TimeoutDescription + " Applies to the Stage this command runs.",
+            HelpName = "seconds",
+        };
+
+    /// <summary>
+    /// The repeatable Timeout override for the chained run: one or more
+    /// <c>--timeout &lt;stage&gt;=&lt;seconds&gt;</c> values, each naming one Stage of the chain.
+    /// It shares the spelling and the common description with <see cref="CreateTimeout"/>, so a
+    /// stage command's single value and the chain's per-Stage values stay one flag to a user.
+    /// </summary>
+    /// <returns>A fresh repeatable <c>--timeout</c> option for the chained run.</returns>
+    public static Option<string[]> CreateRepeatableTimeout() =>
+        new(TimeoutOptionName)
+        {
+            Description = TimeoutDescription + " Repeatable as --timeout <stage>=<seconds> to set several Stages.",
+            // The help formatter wraps HelpName in its own angle brackets, so the inner pair
+            // is spelled here to render the documented --timeout <stage>=<seconds> form.
+            HelpName = "stage>=<seconds",
+            Arity = ArgumentArity.OneOrMore,
+        };
 }

@@ -46,6 +46,8 @@ public static class StageTimeoutResolver
     /// <c>0</c> on the winning channel means no bound and yields
     /// <see cref="ProcessTimeoutPolicy.None"/>; an absent value is never treated as <c>0</c> -
     /// it falls through to the next channel, and a bound default is always the last resort.
+    /// A bound fires a forceful kill whose cancellation surfaces as a timeout at the Stage
+    /// boundary rather than as a canceled process result.
     /// </summary>
     /// <param name="stage">The Stage being resolved.</param>
     /// <param name="manifestTimeoutSeconds">
@@ -75,9 +77,19 @@ public static class StageTimeoutResolver
 
         ProcessTimeoutPolicy policy = seconds == 0
             ? ProcessTimeoutPolicy.None
-            : ProcessTimeoutPolicy.FromTimeSpan(TimeSpan.FromSeconds(seconds));
+            : ProcessTimeoutPolicy.FromTimeSpan(
+                TimeSpan.FromSeconds(seconds),
+                ProcessExitBehaviour.ForcefulExit);
 
-        return new ProcessExitConfiguration(policy);
+        // A graceful timeout returns a canceled result (exit code -1) even when cancellation
+        // exceptions are enabled, so a Stage boundary cannot tell a fired timer from a user
+        // cancellation. Kill forcefully at the bound and propagate the cancellation exception:
+        // the Stage's timeout catch then reports the bound while user cancellations keep theirs.
+        return new ProcessExitConfiguration(
+            policy,
+            ProcessExitBehaviour.GracefulExit,
+            ProcessExceptionBehaviour.AllowExceptions,
+            cancellationThrowsException: true);
     }
 
     /// <summary>
@@ -95,4 +107,21 @@ public static class StageTimeoutResolver
         StageKind.Publish => PublishDefaultTimeoutSeconds,
         _ => throw new ArgumentOutOfRangeException(nameof(stage), stage, "Unknown Stage."),
     };
+
+    /// <summary>
+    /// Renders the bound carried by a resolved exit configuration for a Stage-timeout failure
+    /// message: the threshold in whole seconds with an 's' suffix, or <c>none</c> for an unbounded
+    /// Stage. A timer cannot fire under an unbounded policy, but naming it keeps the report honest
+    /// if a caller forces one.
+    /// </summary>
+    /// <param name="exitConfiguration">The Stage's resolved exit configuration.</param>
+    /// <returns>The bound the Stage's children ran under.</returns>
+    public static string FormatBound(ProcessExitConfiguration exitConfiguration)
+    {
+        ArgumentNullException.ThrowIfNull(exitConfiguration);
+
+        return exitConfiguration.TimeoutPolicy.Enabled
+            ? $"{(int)exitConfiguration.TimeoutPolicy.TimeoutThreshold.TotalSeconds}s"
+            : "none";
+    }
 }

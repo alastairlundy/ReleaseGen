@@ -1,6 +1,7 @@
 namespace ReleaseGen.Tests;
 
 using CliInvoke.Core;
+using CliInvoke.Core.Exceptions;
 
 /// <summary>
 /// A fake <see cref="IProcessInvoker"/> that records every invocation instead of starting a
@@ -38,6 +39,16 @@ public sealed class RecordingProcessInvoker : IProcessInvoker
     /// </summary>
     public Func<ProcessConfiguration, (string StandardOutput, string StandardError)>? OutputFactory { get; set; }
 
+    /// <summary>
+    /// Gets or sets an optional factory for a timeout failure thrown for selected invocations.
+    /// Returning null keeps the ordinary recorded result; returning a
+    /// <see cref="CliInvokeTimeoutException"/> throws it from <see cref="ExecuteBufferedAsync"/>
+    /// so a Stage boundary's timeout catch is testable without real timing. That exception
+    /// derives from <see cref="OperationCanceledException"/>, so the same recording proves the
+    /// timeout catch runs before the cancellation catch.
+    /// </summary>
+    public Func<ProcessConfiguration, CliInvokeTimeoutException?>? TimeoutFactory { get; set; }
+
     /// <inheritdoc />
     public Task<ProcessResult> ExecuteAsync(
         ProcessConfiguration configuration,
@@ -53,6 +64,11 @@ public sealed class RecordingProcessInvoker : IProcessInvoker
     {
         _invocations.Add(configuration);
         OnInvocation?.Invoke(configuration);
+
+        if (TimeoutFactory?.Invoke(configuration) is { } timeout)
+        {
+            throw timeout;
+        }
 
         int exitCode = ExitCodeFactory?.Invoke(configuration) ?? 0;
         (string standardOutput, string standardError) =

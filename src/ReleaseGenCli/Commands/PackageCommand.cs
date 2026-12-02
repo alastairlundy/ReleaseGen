@@ -7,6 +7,7 @@
     file, You can obtain one at http://mozilla.org/MPL/2.0/.
 */
 
+using CliInvoke.Core.Exceptions;
 using ReleaseGen.Cli.Localizations;
 
 namespace ReleaseGen.Cli.Commands;
@@ -20,7 +21,8 @@ namespace ReleaseGen.Cli.Commands;
 /// <c>--dry-run</c> prints each planned pack through the shared runner and writes nothing.
 /// A real run under <c>--verbose</c> shows each pack's command line, raw output, and cause
 /// line, and <c>--quiet</c> together with <c>--verbose</c> fails with the conflict error
-/// before the stage starts.
+/// before the stage starts. <c>--timeout &lt;seconds&gt;</c> overrides the packaging Stage's
+/// bound for this invocation only, taking precedence over the manifest and the default.
 /// Output stays local under <c>release/packages/lib|tool/&lt;project-name&gt;/</c> -
 /// nothing is uploaded here.
 /// </summary>
@@ -37,8 +39,10 @@ public sealed class PackageCommand : Command
     {
         Option<bool> dryRunOption = CliOptions.CreateDryRun();
         Option<bool> verboseOption = CliOptions.CreateVerbose();
+        Option<int?> timeoutOption = CliOptions.CreateTimeout();
         Add(dryRunOption);
         Add(verboseOption);
+        Add(timeoutOption);
 
         SetAction(async (parseResult, cancellationToken) =>
         {
@@ -49,6 +53,9 @@ public sealed class PackageCommand : Command
 
             // System.CommandLine swallows exceptions thrown by async action handlers and prints them with a raw stack trace,
             // so every failure surface - manifest error, unknown kind, failed pack - is caught here and rendered as the one-line error.
+            // Held outside the try so the timeout catch can name the resolved packaging bound.
+            ProcessExitConfiguration? packagingConfiguration = null;
+
             try
             {
                 // One decision point for the runner: the flag.
@@ -77,14 +84,14 @@ public sealed class PackageCommand : Command
                 
                 DirectoryInfo outputRoot = new(Path.Combine(Environment.CurrentDirectory, "release", "packages"));
 
-                // The packaging Stage's bound comes from the resolver - the Manifest's declared
-                // value over the packaging default - before any pack record is planned.
-                PackageKindRunner packageCommandRunner = new(
-                    processInvoker,
-                    StageTimeoutResolver.Resolve(
-                        StageTimeoutResolver.StageKind.Packaging,
-                        manifest.Packaging.Timeout,
-                        overrideTimeoutSeconds: null));
+                // The packaging Stage's bound comes from the resolver - a command-line override
+                // over the Manifest's declared value over the packaging default - before any
+                // pack record is planned.
+                packagingConfiguration = StageTimeoutResolver.Resolve(
+                    StageTimeoutResolver.StageKind.Packaging,
+                    manifest.Packaging.Timeout,
+                    overrideTimeoutSeconds: parseResult.GetValue(timeoutOption));
+                PackageKindRunner packageCommandRunner = new(processInvoker, packagingConfiguration);
 
                 int producedCount = 0;
                 List<string> producedKinds = [];
@@ -109,6 +116,24 @@ public sealed class PackageCommand : Command
                             : $"package: produced {producedCount} release artifact(s) of kind(s) {string.Join(", ", producedKinds)} across {manifest.Targets.Count} target(s) under '{outputRoot.FullName}'.");
 
                 return 0;
+            }
+            catch (CliInvokeTimeoutException)
+            {
+                // The bound fired, so the failure is a Stage timeout rather than the cancellation
+                // CliInvoke uses to implement it. A pack child's own catch adds its target and
+                // kind; this fallback still names the Stage, the child, and the bound.
+                string bound = packagingConfiguration is { } configuration
+                    ? StageTimeoutResolver.FormatBound(configuration)
+                    : "none";
+                CliOutput.Error(
+                    $"package: Stage timeout: a 'dotnet pack' child timed out at the packaging Stage's {bound} bound.");
+                return 1;
+            }
+            catch (OperationCanceledException ex)
+            {
+                // A user cancellation keeps its existing path and never reads as a timeout.
+                CliOutput.Error(ex.Message);
+                return 1;
             }
             catch (Exception ex)
             {
