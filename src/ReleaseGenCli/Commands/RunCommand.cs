@@ -31,7 +31,9 @@ namespace ReleaseGen.Cli.Commands;
 /// separate <c>releasegen publish</c> invocation resolve one skip decision. The repeatable
 /// <c>--timeout &lt;stage&gt;=&lt;seconds&gt;</c> overrides one named Stage's bound for this
 /// invocation only: each value is forwarded to that stage as its own single
-/// <c>--timeout &lt;seconds&gt;</c>, where it beats the manifest and the default. Retry logic stays out of v1.
+/// <c>--timeout &lt;seconds&gt;</c>, where it beats the manifest and the default.
+/// <c>--archive-timeout &lt;seconds&gt;</c> forwards the separate <c>xz</c> compression bound
+/// to the build stage. Retry logic stays out of v1.
 /// </summary>
 /// <remarks>
 /// Stage selection follows the manifest: build always runs; test is named by a declared test
@@ -68,12 +70,14 @@ public sealed class RunCommand : Command
         Option<bool> dryRunOption = CliOptions.CreateDryRun();
         Option<bool> verboseOption = CliOptions.CreateVerbose();
         Option<string[]> timeoutOption = CliOptions.CreateRepeatableTimeout();
+        Option<int?> archiveTimeoutOption = CliOptions.CreateArchiveTimeout();
 
         Add(presetOption);
         Add(skipDuplicateOption);
         Add(dryRunOption);
         Add(verboseOption);
         Add(timeoutOption);
+        Add(archiveTimeoutOption);
 
         SetAction(async (parseResult, cancellationToken) =>
         {
@@ -111,6 +115,13 @@ public sealed class RunCommand : Command
                     return 1;
                 }
 
+                if (!CliOptions.TryValidateArchiveTimeoutOverride(
+                        parseResult.GetValue(archiveTimeoutOption), out string? archiveTimeoutRefusal))
+                {
+                    CliOutput.Error(archiveTimeoutRefusal);
+                    return 1;
+                }
+
                 FileInfo manifestFile = manifestLoader.FindManifestFile(new DirectoryInfo(Environment.CurrentDirectory));
                 Manifest manifest = manifestLoader.LoadFromFile(manifestFile);
 
@@ -132,7 +143,12 @@ public sealed class RunCommand : Command
                 [
                     // Build is always named: every stage reads the same manifest.
                     new("build", Included: true, SkipReason: null,
-                        Arguments: [.. presetArguments, .. TimeoutArguments(timeoutOverrides, "build")]),
+                        Arguments:
+                        [
+                            .. presetArguments,
+                            .. TimeoutArguments(timeoutOverrides, "build"),
+                            .. ArchiveTimeoutArguments(parseResult.GetValue(archiveTimeoutOption)),
+                        ]),
 
                     // The test stage is named by a declared test section.
                     new("test",
@@ -293,6 +309,15 @@ public sealed class RunCommand : Command
     private static string[] TimeoutArguments(IReadOnlyDictionary<string, int> overrides, string stageName) =>
         overrides.TryGetValue(stageName, out int seconds)
             ? ["--timeout", seconds.ToString(CultureInfo.InvariantCulture)]
+            : [];
+
+    /// <summary>
+    /// The chain's archive bound forwarded to the build stage as its own single-form flag, or
+    /// nothing when the chain did not override it.
+    /// </summary>
+    private static string[] ArchiveTimeoutArguments(int? seconds) =>
+        seconds is int value
+            ? ["--archive-timeout", value.ToString(CultureInfo.InvariantCulture)]
             : [];
 
     /// <summary>

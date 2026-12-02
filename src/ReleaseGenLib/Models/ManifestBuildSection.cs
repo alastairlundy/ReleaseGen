@@ -58,4 +58,12 @@ public sealed class ManifestBuildSection
     /// </summary>
     [JsonPropertyName("timeout")]
     public int? Timeout { get; set; }
+
+    /// <summary>
+    /// The bound for the build Stage's <c>tar.xz</c> compression child in whole seconds.
+    /// Absent uses the 600-second default; 1 through 3600 is a bound. This key is separate
+    /// from <see cref="Timeout"/>, which bounds the publish children.
+    /// </summary>
+    [JsonPropertyName("archiveTimeout")]
+    public int? ArchiveTimeout { get; set; }
 }

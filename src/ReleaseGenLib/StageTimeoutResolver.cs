@@ -45,6 +45,12 @@ public static class StageTimeoutResolver
     /// </summary>
     public const int MaxStageTimeoutSeconds = ManifestLoader.MaxStageTimeoutSeconds;
 
+    /// <summary>The archive compression child's Timeout default, in whole seconds.</summary>
+    public const int ArchiveDefaultTimeoutSeconds = 600;
+
+    /// <summary>The largest bound the archive compression child may carry, in whole seconds.</summary>
+    public const int MaxArchiveTimeoutSeconds = 3600;
+
     /// <summary>
     /// Resolves the effective exit configuration for one Stage. A Timeout override wins over
     /// the Manifest value, which wins over the Stage default. An explicit 0 on the winning
@@ -88,6 +94,34 @@ public static class StageTimeoutResolver
         // cancellation. Kill forcefully and propagate the exception instead.
         return new ProcessExitConfiguration(
             policy,
+            ProcessExitBehaviour.GracefulExit,
+            ProcessExceptionBehaviour.AllowExceptions,
+            cancellationThrowsException: true);
+    }
+
+    /// <summary>
+    /// Resolves the build Stage's <c>xz</c> child bound. A Timeout override wins over the
+    /// Manifest value, which wins over the 600-second default. Unlike a Stage bound, 0 is
+    /// refused: a compression child is always bounded so a stalled <c>xz</c> cannot hold the
+    /// build Stage indefinitely.
+    /// </summary>
+    /// <param name="manifestArchiveSeconds">The Manifest's <c>archiveTimeout</c>, or null when absent.</param>
+    /// <param name="overrideArchiveSeconds">The command-line override, or null when none was given.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The winning value is outside 1 through <see cref="MaxArchiveTimeoutSeconds"/>.</exception>
+    public static ProcessExitConfiguration ResolveArchive(int? manifestArchiveSeconds, int? overrideArchiveSeconds)
+    {
+        int seconds = overrideArchiveSeconds ?? manifestArchiveSeconds ?? ArchiveDefaultTimeoutSeconds;
+
+        if (seconds < 1 || seconds > MaxArchiveTimeoutSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(overrideArchiveSeconds),
+                seconds,
+                $"An archive timeout must be 1 through {MaxArchiveTimeoutSeconds} whole seconds.");
+        }
+
+        return new ProcessExitConfiguration(
+            ProcessTimeoutPolicy.FromTimeSpan(TimeSpan.FromSeconds(seconds), ProcessExitBehaviour.ForcefulExit),
             ProcessExitBehaviour.GracefulExit,
             ProcessExceptionBehaviour.AllowExceptions,
             cancellationThrowsException: true);

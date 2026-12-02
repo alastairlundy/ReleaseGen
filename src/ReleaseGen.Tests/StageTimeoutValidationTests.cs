@@ -62,6 +62,32 @@ public class StageTimeoutValidationTests
     }
 
     [Test]
+    public async Task Archive_timeout_outside_one_through_3600_is_rejected()
+    {
+        foreach (int value in new[] { -1, 0, 3601 })
+        {
+            string json = $$""" { "targets": [], "build": { "archiveTimeout": {{value}} } } """;
+
+            ManifestException exception = Capture.Exception<ManifestException>(
+                () => ParseAndValidate(json));
+
+            await Assert.That(exception.Message).Contains("'build' section");
+            await Assert.That(exception.Message).Contains("'archiveTimeout'");
+            await Assert.That(exception.Message).Contains("outside the allowed 1 through 3600 range");
+        }
+    }
+
+    [Test]
+    public async Task Archive_timeout_inside_the_range_is_accepted()
+    {
+        Manifest defaults = ParseAndValidate(""" { "targets": [], "build": { "archiveTimeout": 600 } } """);
+        Manifest cap = ParseAndValidate(""" { "targets": [], "build": { "archiveTimeout": 3600 } } """);
+
+        await Assert.That(defaults.Build.ArchiveTimeout).IsEqualTo(600);
+        await Assert.That(cap.Build.ArchiveTimeout).IsEqualTo(3600);
+    }
+
+    [Test]
     public async Task The_cap_itself_is_accepted_with_the_high_threshold_warning()
     {
         List<string> warnings = CollectWarnings();

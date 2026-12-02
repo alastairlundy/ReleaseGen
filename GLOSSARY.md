@@ -53,6 +53,10 @@ A push that the package source declares as an already-present package id and ver
 
 The bound on how long a Stage's child process may run before ReleaseGen ends it. Resolved per Stage from a command-line override, the Manifest, or the default (specified in code), in precedence order.
 
+## Archive compression timeout
+
+The bound on the system `xz` child the build Stage spawns for `tar.xz` archives. Declared by `build.archiveTimeout`, defaulting to 600 seconds and capped at 3600. Separate from a Stage timeout because it bounds one child, not every child the Stage spawns.
+
 ## Timeout override
 
 A command-line argument that sets a Stage's timeout, taking precedence over the Manifest and the default (specified in code).

@@ -11,6 +11,7 @@ ReleaseGen ships six commands: five stage commands plus the chained run. The too
 - **The hint line.** every failure outside `--verbose` gains one `hint:` line, "run with --verbose for full detail", naming the flag at the point of failure. Under `--verbose` the hint is dropped, and the run is already in full detail. `init` registers no `--verbose`, so its errors carry their own next step instead.
 - **`--dry-run`.** accepted by every stage command and the chained run (not by `init`). The stage prints its would-be actions and writes nothing anywhere; see [Dry run](#dry-run).
 - **`--timeout`.** accepted by every stage command and the chained run (not by `init`), in two forms: `--timeout <seconds>` on a stage command sets the bound for the Stage it runs, and the repeatable `--timeout <stage>=<seconds>` on the chained run sets one bound per named Stage. Both take whole seconds, with `0` meaning no bound, and both override the Manifest for that invocation only. Values above `43200` seconds (twelve hours) are refused before any Stage starts, matching the Manifest's cap; see [Stage timeouts](manifest-schema.md#stage-timeouts).
+- **`--archive-timeout`.** accepted by `build` and by the chained run (not by the other stage commands or `init`). It sets the `tar.xz` compression bound in whole seconds, 1 through 3600; absent uses 600. It is separate from `--timeout` and overrides `build.archiveTimeout` for that invocation only. See [Archive compression timeout](manifest-schema.md#archive-compression-timeout).
 - **Exit codes.** `0` on success, `1` on any failure. Errors are one-line messages naming the offending thing.
 - **Output routing.** MSBuild diagnostic lines (the shape the SDK's IL3000-family analyzer warnings arrive in) and all stderr lines surface as warnings so they survive `--quiet`.
 
@@ -20,7 +21,7 @@ ReleaseGen ships six commands: five stage commands plus the chained run. The too
 
 - **Zero writes.** nothing is written anywhere, including the `release/` tree (no stale-output cleanup, no publish folders, no archives, no packages) and `TestResults/`. Archives and package contents stay invisible. The report describes them instead of producing them.
 - **One plan, both modes.** each spawned command appears as the exact command line a real run would execute, with one `  artifact: <path>` line under it for each artifact the command writes or pushes. Side effects a real run guards at run time (for example archiving a publish output folder) print as `(<command line>) (conditional: <guard>)`, so the report may describe work a real run would later skip.
-- **The resolved timeout prints.** each planned command's entry ends with the Stage's resolved bound as one `timeout: <seconds>s` line, for example `timeout: 600s`, or `timeout: none` when the resolved bound is no bound, so the plan states the bound each Stage's children would run under before any of them starts. A real run prints the same line. The build Stage's `xz` compression child is unbounded, including when an archive line prints a bound. See [Stage timeouts](manifest-schema.md#stage-timeouts).
+- **The resolved timeout prints.** each planned command's entry ends with the Stage's resolved bound as one `timeout: <seconds>s` line, for example `timeout: 600s`, or `timeout: none` when the resolved bound is no bound, so the plan states the bound each Stage's children would run under before any of them starts. A real run prints the same line. An archive command's line prints the archive compression bound, which is separate from the Stage's publish bound. See [Stage timeouts](manifest-schema.md#stage-timeouts) and [Archive compression timeout](manifest-schema.md#archive-compression-timeout).
 - **Publish prints the gate consult.** instead of running tests, publish prints the would-be gate consult (`tests would run for: …`) naming the test projects a real run's gate would execute, then the would-be pushes with the API key redacted. A dry run needs no API key.
 - **Publish mirrors the skip decision.** each source prints the resolved skip mode a real run would push under (with `--skip-duplicate` shown in the planned command line when skipping is enabled), and conflicting skip channels print the same conflict line a real run would. See [Duplicate pushes](#publish).
 - **Exit code reflects validation, not execution.** a valid manifest with valid command-line options exits `0`; a manifest that fails validation, an unknown preset, or a refused command-line option (such as an invalid `--timeout` or the `--quiet`/`--verbose` conflict) exits `1`. No execution failure can fail a dry run, because nothing executes.
@@ -117,7 +118,7 @@ Builds release binaries. The stage runs `dotnet publish -c Release -r <rid>` onc
 `.tar.gz`, or `.tar.xz`). With no `archiveFormats` key the default set resolves per rid class: zip for Windows-class and portable `any-*` rids, zip plus tar.gz for Unix-based rids. `tar.xz` is opt-in and never a default. Output stays local, and nothing is uploaded.
 
 ```
-releasegen build [--preset <name>] [--rids <rids>] [--timeout <seconds>] [--dry-run] [--verbose]
+releasegen build [--preset <name>] [--rids <rids>] [--timeout <seconds>] [--archive-timeout <seconds>] [--dry-run] [--verbose]
 ```
 
 | Flag | Effect |
@@ -125,6 +126,7 @@ releasegen build [--preset <name>] [--rids <rids>] [--timeout <seconds>] [--dry-
 | `--preset <name>` | Overrides the Manifest's `build.preset` for this invocation only. Never writes the Manifest. |
 | `--rids <rids>` | Builds a comma-separated subset of the Manifest's `runtimeIdentifiers` for this invocation only, for example `--rids win-x64,win-arm64`. Entries are matched case-insensitively and de-duplicated, and output paths use the Manifest's spelling. The subset can only narrow what the Manifest declares. It never adds a rid the Manifest does not name. An empty value, a blank entry, or a value outside the Manifest's set is refused with an error naming the value (blank entries name their position) and the Manifest's set, exit 1, before any publish is planned. Never writes the Manifest. |
 | `--timeout <seconds>` | Overrides the build Stage's timeout for this invocation in whole seconds, `0` meaning no bound. It beats the Manifest's `build.timeout` key and the build default, applies only to the build Stage, and never writes the Manifest. A negative value is refused with a one-line error. See [Stage timeouts](manifest-schema.md#stage-timeouts). |
+| `--archive-timeout <seconds>` | Overrides the `tar.xz` compression bound for this invocation in whole seconds, 1 through 3600, with 600 as the default. It beats the Manifest's `build.archiveTimeout` key, applies only to the `xz` child, and never writes the Manifest. An out-of-range value is refused with a one-line error. See [Archive compression timeout](manifest-schema.md#archive-compression-timeout). |
 | `--dry-run` | Prints each publish and archive the stage would run, writes nothing under `release/`, and exits on Manifest validation alone. See [Dry run](#dry-run). |
 | `--verbose` | Shows each publish's command line, its raw output, and its cause line during a real run. Errors print without the hint line. Cannot be combined with `--quiet`. See [Verbose](#verbose). |
 
@@ -142,7 +144,7 @@ A target whose only declared format is `tar.xz` fails manifest validation before
 error: build: cannot create archive '<release>/<project-name>-<rid>.tar.xz': the 'xz' binary was not found on PATH or could not be launched (<OS detail>). Install xz (for example 'apt-get install xz-utils', 'brew install xz', or 'pacman -S xz') to produce 'tar.xz' archives, or declare 'zip' or 'tar.gz' instead.
 ```
 
-An `xz` run that exits nonzero fails the stage in the same shape, naming the tool and its exit code; either way nothing half-written is left under `release/`.
+An `xz` run that exits nonzero fails the stage in the same shape, naming the tool and its exit code. A run that reaches the `archiveTimeout` bound fails naming that bound; nothing half-written is left under `release/` in any of these cases.
 
 ## `test`
 
@@ -228,7 +230,7 @@ note: publish: dry run: source 'https://api.nuget.org/v3/index.json': resolved s
 The chained run executes the stages the Manifest names in Manifest order: `build`, `test`, `packaging`, `publish` (the packaging Stage runs through the `package` command), aborting at the first failed stage and reporting each skipped unnamed stage with a console note. Stage selection follows the Manifest. Build always runs; test is named by a declared test section; packaging and publish are named by targets declaring package kinds. The test stage's gate outcome is carried to publish within the chain, so tests never run twice. Under `--dry-run` the chain forwards the flag to every named stage, so the report walks the whole pipeline stage by stage and writes nothing, printing each Stage's resolved `timeout:` line. Under `--verbose` the chain forwards that flag the same way, so every named stage runs in full detail. Stage-specific flags forward the same way: `--preset` reaches build, `--skip-duplicate` reaches publish, and `--timeout` reaches the Stage it names, so a chained run and a separate invocation of that stage command resolve one bound.
 
 ```
-releasegen run [--preset <name>] [--skip-duplicate] [--timeout <stage>=<seconds>] [--dry-run] [--verbose]
+releasegen run [--preset <name>] [--skip-duplicate] [--timeout <stage>=<seconds>] [--archive-timeout <seconds>] [--dry-run] [--verbose]
 ```
 
 | Flag | Effect |
@@ -236,6 +238,7 @@ releasegen run [--preset <name>] [--skip-duplicate] [--timeout <stage>=<seconds>
 | `--preset <name>` | Overrides the Manifest's `build.preset` for this invocation only, forwarded to the build stage. Never writes the Manifest. |
 | `--skip-duplicate` | Forwarded to the publish stage: skip a push the source declares a duplicate instead of failing the stage. Overrides `publish.skipDuplicates` for this invocation; a conflict with the Manifest prints one line to standard error and this switch wins. Reaches only the publish stage, and only when the chain names it. |
 | `--timeout <stage>=<seconds>` | Sets one named Stage's timeout for this invocation in whole seconds, `0` meaning no bound, forwarded to that stage command as its own `--timeout <seconds>`. It beats the Manifest's `timeout` key and the Stage's default, and never writes the Manifest. Repeatable to set several Stages in one invocation; a repeated Stage token refreshes that Stage's value. Stage tokens are `build`, `test`, `package`, and `publish`, and `packaging` is accepted as an alias for the packaging Stage. An unknown Stage token or a value that is not whole seconds is refused with a one-line error before any stage starts. See [Stage timeouts](manifest-schema.md#stage-timeouts). |
+| `--archive-timeout <seconds>` | Forwarded to the build stage as its own `--archive-timeout <seconds>`, bounding the `tar.xz` compression child in whole seconds, 1 through 3600. It beats the Manifest's `build.archiveTimeout` key and never writes the Manifest. An out-of-range value is refused with a one-line error before the first stage starts. See [Archive compression timeout](manifest-schema.md#archive-compression-timeout). |
 | `--dry-run` | Forwards to every named stage: the chain prints each stage's would-be actions and writes nothing anywhere, exiting on Manifest validation alone. See [Dry run](#dry-run). |
 | `--verbose` | Forwards to every named stage: each stage prints its command lines, raw output, and cause lines as it runs. Errors print without the hint line. Cannot be combined with `--quiet`. See [Verbose](#verbose). |
 

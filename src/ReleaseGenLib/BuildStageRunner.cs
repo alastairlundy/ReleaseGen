@@ -66,9 +66,8 @@ public sealed class BuildStageRunner : IBuildStageRunner
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        // The Stage's bound: the Manifest's build timeout and any command-line override over
-        // the build default, with the generous buffer cap on top. It covers the publish child;
-        // the archiver's xz compression child runs unbounded (see BuildArchiver).
+        // Publish children run under the Stage's bound; the archive child has its own,
+        // smaller bound so a stalled xz cannot hold the Stage indefinitely.
         PlannedCommandRunner plannedCommandRunner = new(_processInvoker)
         {
             ExitConfiguration = ProcessExitConfiguration.WithMaxBufferedOutputBytes(
@@ -77,6 +76,15 @@ public sealed class BuildStageRunner : IBuildStageRunner
                     request.ManifestTimeoutSeconds,
                     request.TimeoutOverrideSeconds),
                 MaxBufferedOutputBytes),
+        };
+
+        ProcessExitConfiguration archiveExitConfiguration = StageTimeoutResolver.ResolveArchive(
+            request.ManifestArchiveTimeoutSeconds,
+            request.ArchiveTimeoutOverrideSeconds);
+
+        PlannedCommandRunner archiveCommandRunner = new(_processInvoker)
+        {
+            ExitConfiguration = archiveExitConfiguration,
         };
 
         Manifest manifest = request.Manifest;
@@ -230,12 +238,12 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             CommandLine =
                                 $"build: archiving '{outputDirectory.FullName}' to '{archiveFile.FullName}' ({archiveFormat}).",
                             ExecuteAsync = token => _buildArchiver.CreateArchiveAsync(
-                                outputDirectory, archiveFile, archiveFormat, token),
+                                outputDirectory, archiveFile, archiveFormat, token, archiveExitConfiguration),
                             ArtifactPaths = [archiveFile.FullName],
                             Condition = $"output folder '{outputDirectory.FullName}' exists",
                         };
 
-                        await plannedCommandRunner.RunAsync(
+                        await archiveCommandRunner.RunAsync(
                                 archiveCommand, request.RunMode, request.WriteLine, cancellationToken)
                             .ConfigureAwait(false);
                     }

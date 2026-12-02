@@ -161,11 +161,12 @@ public sealed class ManifestLoader : IManifestLoader
     /// format still leaves a usable format for every declared Windows-class or portable rid, a
     /// declared executables kind agrees with the evaluated OutputType, and a declared
     /// tool-package kind agrees with the expanded PackAsTool property. Every declared Stage
-    /// timeout must fall within the cap; risky-but-legal values only emit advisory warnings.
+    /// timeout must fall within the cap, and the build section's archive timeout within its
+    /// smaller cap; risky-but-legal Stage values only emit advisory warnings.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <param name="manifestFile">The manifest file, for resolving the targets' relative project paths.</param>
-    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, the tar.xz declaration conflicts with the declared rids, a declared Stage timeout is out of range, or a kind cross-check fails.</exception>
+    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, the tar.xz declaration conflicts with the declared rids, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -231,10 +232,18 @@ public sealed class ManifestLoader : IManifestLoader
     /// <summary>
     /// Validates every Stage timeout declared by the Manifest: a declared value must fall
     /// within 0 through the cap, and risky-but-legal values warn. Warnings are advisory and
-    /// never block the load.
+    /// never block the load. The build section's archive timeout has its own 1 through 3600
+    /// range and no no-bound spelling.
     /// </summary>
     private void ValidateStageTimeouts(Manifest manifest, string manifestPath)
     {
+        if (manifest.Build.ArchiveTimeout is int archiveSeconds &&
+            (archiveSeconds < 1 || archiveSeconds > StageTimeoutResolver.MaxArchiveTimeoutSeconds))
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the 'build' section declares 'archiveTimeout' of {archiveSeconds} seconds, which is outside the allowed 1 through {StageTimeoutResolver.MaxArchiveTimeoutSeconds} range.");
+        }
+
         ValidateStageTimeout("build", manifest.Build.Timeout, manifestPath);
 
         if (manifest.Test is not null)

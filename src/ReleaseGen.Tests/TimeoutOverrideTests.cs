@@ -25,6 +25,9 @@ public class TimeoutOverrideTests
     private const string BuildManifest =
         """{ "targets": [ { "project": "src/Lib/Lib.csproj", "kinds": ["lib-package"] } ], "build": { "runtimeIdentifiers": ["linux-x64"], "timeout": 45 } }""";
 
+    private const string ArchiveManifest =
+        """{ "targets": [ { "project": "src/Lib/Lib.csproj", "kinds": ["executables"], "archiveFormats": ["tar.xz"] } ], "build": { "runtimeIdentifiers": ["linux-x64"], "timeout": 45 } }""";
+
     private const string PackagingManifest =
         """{ "targets": [ { "project": "src/Lib/Lib.csproj", "kinds": ["lib-package"] } ], "packaging": { "timeout": 20 } }""";
 
@@ -178,6 +181,82 @@ public class TimeoutOverrideTests
 
             await Assert.That(console).Contains("timeout: 99s");
             await Assert.That(console).DoesNotContain("timeout: 45s");
+        });
+    }
+
+    [Test]
+    public async Task The_archive_timeout_override_reaches_the_archive_plan()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(ArchiveManifest);
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner),
+                    "build",
+                    "--dry-run",
+                    "--archive-timeout",
+                    "900");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            // Publish children keep the build Stage's bound; the archive line carries the
+            // separate override.
+            await Assert.That(console).Contains("timeout: 45s");
+            await Assert.That(console).Contains("timeout: 900s");
+        });
+    }
+
+    [Test]
+    public async Task An_archive_timeout_override_outside_the_range_is_refused()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(ArchiveManifest);
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner),
+                    "build",
+                    "--dry-run",
+                    "--archive-timeout",
+                    "3601");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("outside the allowed 1 through 3600 whole seconds");
+            await Assert.That(console).DoesNotContain("timeout:");
+        });
+    }
+
+    [Test]
+    public async Task The_chained_run_forwards_the_archive_timeout_to_the_build_stage()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(ArchiveManifest);
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new RunCommand(_manifestLoader, _invoker, _buildStageRunner),
+                    "run",
+                    "--dry-run",
+                    "--archive-timeout",
+                    "900");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            await Assert.That(console).Contains("timeout: 900s");
         });
     }
 

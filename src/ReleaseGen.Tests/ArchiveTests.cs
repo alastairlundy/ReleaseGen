@@ -6,6 +6,8 @@ namespace ReleaseGen.Tests;
 
 using System.Formats.Tar;
 using System.IO.Compression;
+using CliInvoke.Core.Exceptions;
+using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
 using ReleaseGenLib.Models;
 
@@ -344,9 +346,38 @@ public class ArchiveTests
         await Assert.That(Path.GetFileName(_invoker.Invocations[0].TargetFilePath))
             .IsEqualTo("xz");
         await Assert.That(_invoker.Invocations[0].ArgumentList[0]).EndsWith(".tar");
+        await Assert.That(_invoker.ExitConfigurations[0]).IsNotNull();
+        await Assert.That(_invoker.ExitConfigurations[0]!.TimeoutPolicy.Enabled).IsTrue();
+        await Assert.That(_invoker.ExitConfigurations[0]!.TimeoutPolicy.TimeoutThreshold.TotalSeconds)
+            .IsEqualTo(600d);
         await Assert.That(exception.Message).Contains("reported success but wrote no output");
 
         // No archive and no staging leftovers survive the failed run.
+        await Assert.That(File.Exists(archive.FullName)).IsFalse();
+        await Assert.That(Directory.GetFiles(workspace.Root, "*.tar").Length).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_timed_out_xz_child_fails_naming_the_archive_bound()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        DirectoryInfo source = SourceFolderWithContent(workspace, out _);
+        FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-linux-x64.tar.xz"));
+
+        // A fired bound on the compression child reaches the archiver as a CliInvoke timeout,
+        // which must be reported as an archive failure naming the bound, not as a successful
+        // archive or a user cancellation.
+        _invoker.TimeoutFactory = configuration =>
+            string.Equals(Path.GetFileName(configuration.TargetFilePath), "xz", StringComparison.Ordinal)
+                ? new CliInvokeTimeoutException("child timed out", 1, null!, TimeSpan.FromSeconds(900))
+                : null;
+
+        BuildStageException exception = await Capture.ExceptionAsync<BuildStageException>(
+            () => _archiver.CreateArchiveAsync(
+                source, archive, ArchiveFormats.TarXz, CancellationToken.None,
+                StageTimeoutResolver.ResolveArchive(null, 900)));
+
+        await Assert.That(exception.Message).Contains("'xz' timed out at the archive Stage's 900s bound");
         await Assert.That(File.Exists(archive.FullName)).IsFalse();
         await Assert.That(Directory.GetFiles(workspace.Root, "*.tar").Length).IsEqualTo(0);
     }

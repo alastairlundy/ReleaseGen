@@ -10,6 +10,7 @@
 namespace ReleaseGen.Cli;
 
 using System.Diagnostics.CodeAnalysis;
+using ReleaseGenLib;
 
 /// <summary>
 /// Shared command-line options for the ReleaseGen CLI.
@@ -113,6 +114,40 @@ public static class CliOptions
         if (seconds is < 0)
         {
             refusal = $"--timeout {seconds} is not whole seconds; provide whole seconds (0 means no bound).";
+            return false;
+        }
+
+        refusal = null;
+        return true;
+    }
+
+    /// <summary>
+    /// The build command's override for the <c>tar.xz</c> compression child. Whole seconds,
+    /// 1 through <see cref="StageTimeoutResolver.MaxArchiveTimeoutSeconds"/>, with no no-bound
+    /// spelling: an archive child is always bounded.
+    /// </summary>
+    /// <returns>A fresh <c>--archive-timeout</c> option for the build command.</returns>
+    public static Option<int?> CreateArchiveTimeout() =>
+        new("--archive-timeout")
+        {
+            Description =
+                "Override the build section's archiveTimeout for the tar.xz compression child, in whole seconds (1 through 3600). Takes precedence over the manifest and the 600-second default.",
+            HelpName = "seconds",
+        };
+
+    /// <summary>
+    /// Validates the archive timeout override before any stage starts, in the same one-line
+    /// shape the Stage timeout override uses.
+    /// </summary>
+    /// <param name="seconds">The parsed value, or null when the flag was absent.</param>
+    /// <param name="refusal">The one-line refusal for an out-of-range value, otherwise null.</param>
+    /// <returns>True when the value is absent or within 1 through the archive cap.</returns>
+    public static bool TryValidateArchiveTimeoutOverride(int? seconds, [NotNullWhen(false)] out string? refusal)
+    {
+        if (seconds is int value && (value < 1 || value > StageTimeoutResolver.MaxArchiveTimeoutSeconds))
+        {
+            refusal =
+                $"--archive-timeout {value} is outside the allowed 1 through {StageTimeoutResolver.MaxArchiveTimeoutSeconds} whole seconds.";
             return false;
         }
 

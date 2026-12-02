@@ -141,6 +141,41 @@ public class StageTimeoutResolverTests
     }
 
     [Test]
+    public async Task Archive_timeout_defaults_to_six_hundred_seconds()
+    {
+        ProcessExitConfiguration resolved = StageTimeoutResolver.ResolveArchive(null, null);
+
+        await Assert.That(resolved.TimeoutPolicy.Enabled).IsTrue();
+        await Assert.That(resolved.TimeoutPolicy.TimeoutThreshold.TotalSeconds).IsEqualTo(600d);
+        await Assert.That(StageTimeoutResolver.FormatBound(resolved)).IsEqualTo("600s");
+    }
+
+    [Test]
+    public async Task Archive_override_beats_the_manifest_value()
+    {
+        ProcessExitConfiguration resolved = StageTimeoutResolver.ResolveArchive(900, 1200);
+
+        await Assert.That(resolved.TimeoutPolicy.TimeoutThreshold.TotalSeconds).IsEqualTo(1200d);
+    }
+
+    [Test]
+    public async Task Archive_timeout_is_always_bounded_within_one_hour()
+    {
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Task.Run(() =>
+            StageTimeoutResolver.ResolveArchive(null, StageTimeoutResolver.MaxArchiveTimeoutSeconds + 1)));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Task.Run(() =>
+            StageTimeoutResolver.ResolveArchive(0, null)));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Task.Run(() =>
+            StageTimeoutResolver.ResolveArchive(null, -1)));
+
+        // The largest legal value still resolves with its full value.
+        ProcessExitConfiguration largest = StageTimeoutResolver.ResolveArchive(
+            null, StageTimeoutResolver.MaxArchiveTimeoutSeconds);
+
+        await Assert.That(largest.TimeoutPolicy.TimeoutThreshold.TotalSeconds).IsEqualTo(3600d);
+    }
+
+    [Test]
     public async Task Format_bound_names_the_resolved_seconds()
     {
         ProcessExitConfiguration resolved = StageTimeoutResolver.Resolve(

@@ -13,11 +13,17 @@ using CliInvoke.Core.Exceptions;
 public sealed class RecordingProcessInvoker : IProcessInvoker
 {
     private readonly List<ProcessConfiguration> _invocations = [];
+    private readonly List<ProcessExitConfiguration?> _exitConfigurations = [];
 
     /// <summary>
     /// Gets the recorded invocations, in call order.
     /// </summary>
     public IReadOnlyList<ProcessConfiguration> Invocations => _invocations;
+
+    /// <summary>
+    /// Gets the exit configuration passed with each recorded invocation, in call order.
+    /// </summary>
+    public IReadOnlyList<ProcessExitConfiguration?> ExitConfigurations => _exitConfigurations;
 
     /// <summary>
     /// Gets or sets the exit code each recorded invocation returns; null always returns 0.
@@ -63,6 +69,7 @@ public sealed class RecordingProcessInvoker : IProcessInvoker
         CancellationToken cancellationToken)
     {
         _invocations.Add(configuration);
+        _exitConfigurations.Add(exitConfiguration);
         OnInvocation?.Invoke(configuration);
 
         if (TimeoutFactory?.Invoke(configuration) is { } timeout)

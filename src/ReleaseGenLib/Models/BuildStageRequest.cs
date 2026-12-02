@@ -41,6 +41,19 @@ public sealed class BuildStageRequest
     public int? TimeoutOverrideSeconds { get; init; }
 
     /// <summary>
+    /// The build section's archive timeout in whole seconds, or null when the Manifest does not
+    /// declare one. It bounds the <c>xz</c> child separately from the publish children.
+    /// </summary>
+    public int? ManifestArchiveTimeoutSeconds { get; init; }
+
+    /// <summary>
+    /// The archive timeout override in whole seconds from the command line, or null when none
+    /// was supplied. It takes precedence over <see cref="ManifestArchiveTimeoutSeconds"/> and
+    /// the 600-second default.
+    /// </summary>
+    public int? ArchiveTimeoutOverrideSeconds { get; init; }
+
+    /// <summary>
     /// The invocation's rid subset, already validated and de-duplicated by the caller
     /// case-insensitively against the manifest's own set and spelled as it is spelled there:
     /// null means the full <c>manifest.Build.RuntimeIdentifiers</c> set, a non-empty array

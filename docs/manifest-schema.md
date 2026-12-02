@@ -98,6 +98,7 @@ ReleaseGen never passes `PackAsTool` as a build switch. The project file stays a
 | `selfContained` | bool | No | Per-key override: self-contained deployment. |
 | `singleFile` | bool | No | The single-file opt-out key: `false` disables the single-file defaults; absent leaves the OS rules in force. |
 | `timeout` | int | No | The build Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
+| `archiveTimeout` | int | No | The bound for the `tar.xz` compression child in whole seconds, 1 through 3600; absent uses 600. See [Archive compression timeout](#archive-compression-timeout). |
 
 The bool keys are tri-state. Absent means the Manifest does not override the preset default. An explicit key always beats the selected preset. See [build presets](presets.md) and [single-file rules](single-file-rules.md).
 
@@ -144,7 +145,7 @@ The section is optional, and `timeout` is its only key: any other member fails s
 
 ### Stage timeouts
 
-The `build`, `test`, `packaging`, and `publish` sections each carry one optional `timeout` key naming that Stage's bound in whole seconds - the same unit the command line uses. The bound applies to every child process the Stage spawns, not to the Stage as a whole, and a dry run prints the resolved bound with each planned command (see the [command reference](commands.md#dry-run)). Archive compression is excluded: the system `xz` child the build Stage launches for `tar.xz` runs unbounded, so the `timeout:` line printed for an archive command names the build Stage's bound but does not bound that compression.
+The `build`, `test`, `packaging`, and `publish` sections each carry one optional `timeout` key naming that Stage's bound in whole seconds - the same unit the command line uses. The bound applies to every child process the Stage spawns, not to the Stage as a whole, and a dry run prints the resolved bound with each planned command (see the [command reference](commands.md#dry-run)). Archive compression is the one child with a separate bound: the system `xz` child launched for `tar.xz` runs under `build.archiveTimeout`, not `build.timeout`, and an archive command's `timeout:` line prints that archive bound (see [Archive compression timeout](#archive-compression-timeout)).
 
 - **Absent key.** the Manifest does not override that Stage: the bound then comes from the command line when an override was given, and otherwise from the Stage's Timeout default. An absent key is never read as `0`.
 - **`0` means no bound.** `0` is the legal spelling for an unbounded Stage. It leaves that Stage's children unbounded and prints one warning naming the section, for example `warning: the 'build' section sets 'timeout' to 0, leaving that Stage's children unbounded.`
@@ -167,6 +168,15 @@ The Timeout defaults, used only when neither the command line nor the Manifest n
 | test | 600 |
 | packaging | 300 |
 | publish | 300 |
+
+### Archive compression timeout
+
+The build section's `archiveTimeout` bounds the system `xz` child the build Stage launches for `tar.xz` archives. It is separate from `build.timeout`, which bounds the `dotnet publish` children: raising one does not raise the other. A stalled `xz` therefore fails the build Stage instead of holding it indefinitely.
+
+- **Default.** absent uses 600 seconds (ten minutes).
+- **Allowed range.** a declared value must be 1 through 3600 seconds (one hour). `0`, a negative value, or a value above 3600 fails Manifest validation naming the key and the range. There is deliberately no no-bound spelling for this child.
+- **Precedence.** the `--archive-timeout <seconds>` flag on `build`, or forwarded by `run`, wins over the Manifest key, which wins over the 600-second default. The flag is refused outside the same range before any Stage starts.
+- **Dry run.** an archive command's `timeout:` line prints the resolved archive bound; a publish command's line prints the build Stage's bound.
 
 ## Example
 
