@@ -21,19 +21,31 @@
         <Description>Opinionated .NET CLI for building, packaging, and publishing .NET projects, with cross-platform packaging targets and project-file-prioritized build settings.</Description>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <!-- Package version; bump manually before each release. -->
-        <Version>0.4.1</Version>
+        <Version>0.5.0</Version>
         <Title>ReleaseGen</Title>
         <Authors>Alastair Lundy</Authors>
         <Copyright>Copyright (c) Alastair Lundy 2026</Copyright>
         <PackageReleaseNotes>
+## Changes since 0.4.1
+
+### Added
+- **`net11.0` target**: `ReleaseGenLib`, the ReleaseGen CLI, and the test suite now multi-target `net10.0` and `net11.0`. The library is not published directly. The `ReleaseGen` CLI tool package is the only published artefact, and it now targets both the .NET 10 and .NET 11 TFMs.
+
 ### Changed
-- Dependencies: CliInvoke to 3.2.0 Beta 1, Meziantou.Analyzer to 3.0.342, Microsoft.Extensions.DependencyInjection (and Abstractions) to 11.0.0, System.CommandLine to 3.0.0, TUnit to 1.87.12.
-- Documentation: condensed the command, manifest, preset, single-file, stage-handoff, and trusted-publishing docs; removed the redundant agent issue-tracker and triage-labels docs.</PackageReleaseNotes>
+- `Microsoft.Build` is versioned per TFM in `src/Directory.Packages.props`: 18.9.6 on `net10.0` and 18.12.2 on `net11.0`. The net10.0 pin is the newest published net10.0 build, because from 18.10.1 the package ships only `net11.0` and `net472` TFMs.
+- CI and publish workflows now install both the .NET 10 and .NET 11 SDKs (`10.0.x` and `11.0.x`)
+- Repository: pinned `actions/checkout` and `actions/setup-dotnet` to full-length commit SHAs with version-tag comments in `ci.yml` and `publish.yml`, resolving OpenSSF Scorecard Pinned-Dependencies alerts.
+- Dependencies: CliInvoke to 3.2.0 (from 3.2.0 Beta 1), Meziantou.Analyzer to 3.0.343, TUnit to 1.90.1.
+
+### Fixed
+- **Stage command timeouts**: every spawned Stage child process now runs under a 5-minute timeout instead of CliInvoke's 2-minute `ProcessExitConfiguration.Default`. A build, test, pack, or push command that ran longer than 2 minutes was killed by the library default. The 5-minute timeout is a stopgap; the permanent fix is tracked in issue #16.
+- **`init` manifest string escaping**: `InitCommand.Json` now quotes and escapes manifest string literals through a source-generated `CliJsonContext` (`JsonTypeInfo{string}`) instead of the reflection-based `JsonSerializer.Serialize`, which carries `RequiresUnreferencedCode` and raised IL2026, breaking the trimming path.  The remaining IL2104 warning from `Microsoft.Build.Locator` is external and still blocks a fully trimmed publish at runtime.
+</PackageReleaseNotes>
         <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
         <AssemblyName>ReleaseGen</AssemblyName>
         <RootNamespace>ReleaseGen.Cli</RootNamespace>
-        <AssemblyVersion>0.4.1</AssemblyVersion>
-        <FileVersion>0.4.1</FileVersion>
+        <AssemblyVersion>0.5.0</AssemblyVersion>
+        <FileVersion>0.5.0</FileVersion>
     </PropertyGroup>
 
     <ItemGroup>
