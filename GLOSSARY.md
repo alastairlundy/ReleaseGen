@@ -55,7 +55,7 @@ The bound on how long a Stage's child process may run before ReleaseGen ends it.
 
 ## Archive compression timeout
 
-The bound on the system `xz` child the build Stage spawns for `tar.xz` archives. Declared by `build.archiveTimeout`, defaulting to 600 seconds and capped at 3600. Separate from a Stage timeout because it bounds one child, not every child the Stage spawns.
+The bound on the system `xz` child the build Stage spawns for `tar.xz` archives. Declared by `build.archiveTimeout`, defaulting to 600 seconds and capped at 3600, or overridden by the build command's `--archive-timeout` CLI argument, which takes precedence over `build.archiveTimeout` when both are supplied. Separate from a Stage timeout because it bounds one child, not every child the Stage spawns.
 
 ## Timeout override
 
