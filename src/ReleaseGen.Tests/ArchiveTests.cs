@@ -409,6 +409,35 @@ public class ArchiveTests
         });
     }
 
+    [Test]
+    public async Task Only_the_tar_xz_archive_plan_reports_the_archive_bound()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": ["zip", "tar.gz", "tar.xz"] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build", "--dry-run",
+                    "--archive-timeout", "900");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            // The publish child keeps the build Stage's bound, tar.xz alone reports the
+            // enforced archive bound, and the managed-stream formats report none.
+            await Assert.That(console.Split("timeout: 600s").Length - 1).IsEqualTo(1);
+            await Assert.That(console.Split("timeout: 900s").Length - 1).IsEqualTo(1);
+            await Assert.That(console.Split("timeout: none").Length - 1).IsEqualTo(2);
+            await Assert.That(console).Contains("(zip)");
+            await Assert.That(console).Contains("(tar.gz)");
+            await Assert.That(console).Contains("(tar.xz)");
+        });
+    }
+
     /// <summary>
     /// Runs one fake-published build (a recording invoker that materializes each <c>-o</c>
     /// output folder) against the workspace's executables-kind manifest, and returns the single

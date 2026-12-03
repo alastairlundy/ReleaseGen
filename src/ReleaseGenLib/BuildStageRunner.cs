@@ -48,6 +48,13 @@ public sealed class BuildStageRunner : IBuildStageRunner
     /// </summary>
     private static readonly string[] StaleArchiveExtensions = [".zip", ".tar.gz", ".tar.xz"];
 
+    /// <summary>
+    /// Zip and tar.gz compress through managed streams with no timeout, so their plan prints no
+    /// bound; only tar.xz's <c>xz</c> child carries the archive Stage's bound.
+    /// </summary>
+    private static readonly ProcessExitConfiguration UnboundedArchiveExitConfiguration =
+        new(ProcessTimeoutPolicy.None);
+
     private readonly IManifestLoader _manifestLoader;
     private readonly IProcessInvoker _processInvoker;
     private readonly IBuildArchiver _buildArchiver;
@@ -82,9 +89,16 @@ public sealed class BuildStageRunner : IBuildStageRunner
             request.ManifestArchiveTimeoutSeconds,
             request.ArchiveTimeoutOverrideSeconds);
 
-        PlannedCommandRunner archiveCommandRunner = new(_processInvoker)
+        // Only tar.xz's xz child is bounded; zip and tar.gz report no bound so the plan does
+        // not claim a timeout the archiver never enforces for them.
+        PlannedCommandRunner boundedArchiveCommandRunner = new(_processInvoker)
         {
             ExitConfiguration = archiveExitConfiguration,
+        };
+
+        PlannedCommandRunner unboundedArchiveCommandRunner = new(_processInvoker)
+        {
+            ExitConfiguration = UnboundedArchiveExitConfiguration,
         };
 
         Manifest manifest = request.Manifest;
@@ -219,8 +233,9 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             continue;
                         }
 
-                        if (string.Equals(archiveFormat, ArchiveFormats.TarXz, StringComparison.Ordinal) &&
-                            !ArchiveFormats.SupportsTarXz(rid))
+                        bool isTarXz = string.Equals(archiveFormat, ArchiveFormats.TarXz, StringComparison.Ordinal);
+
+                        if (isTarXz && !ArchiveFormats.SupportsTarXz(rid))
                         {
                             request.WriteErrorLine?.Invoke(
                                 $"build: target '{target.Project}' with runtime identifier '{rid}' skips archive format '{ArchiveFormats.TarXz}': tar.xz cannot be produced for Windows-class or portable (any-*) runtime identifiers.");
@@ -238,12 +253,17 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             CommandLine =
                                 $"build: archiving '{outputDirectory.FullName}' to '{archiveFile.FullName}' ({archiveFormat}).",
                             ExecuteAsync = token => _buildArchiver.CreateArchiveAsync(
-                                outputDirectory, archiveFile, archiveFormat, token, archiveExitConfiguration),
+                                outputDirectory, archiveFile, archiveFormat, token,
+                                isTarXz ? archiveExitConfiguration : null),
                             ArtifactPaths = [archiveFile.FullName],
                             Condition = $"output folder '{outputDirectory.FullName}' exists",
                         };
 
-                        await archiveCommandRunner.RunAsync(
+                        PlannedCommandRunner archiveRunner = isTarXz
+                            ? boundedArchiveCommandRunner
+                            : unboundedArchiveCommandRunner;
+
+                        await archiveRunner.RunAsync(
                                 archiveCommand, request.RunMode, request.WriteLine, cancellationToken)
                             .ConfigureAwait(false);
                     }
