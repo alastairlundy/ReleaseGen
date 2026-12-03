@@ -5,6 +5,7 @@ namespace ReleaseGenLib;
 using System.ComponentModel;
 using System.Formats.Tar;
 using System.IO.Compression;
+using CliInvoke.Core.Exceptions;
 using Models;
 
 /// <summary>
@@ -26,13 +27,12 @@ public class BuildArchiver : IBuildArchiver
     private const string DefaultXzBinary = "xz";
 
     /// <summary>
-    /// How the <c>xz</c> child runs: no timeout (a compression is bounded by its input, and a
-    /// stage must not be killed mid-archive by a default), a graceful kill on cancellation, and
-    /// a throwing cancellation so an aborted stage never reads as a compression failure.
+    /// The <c>xz</c> child's bound when the caller does not supply one: the same 600-second
+    /// default the build Stage uses for archive compression. A fired bound kills forcefully
+    /// and throws, so a stalled child cannot read as a successful archive or a user cancellation.
     /// </summary>
-    private static readonly ProcessExitConfiguration XzExitConfiguration = new(
-        ProcessTimeoutPolicy.None,
-        cancellationThrowsException: true);
+    private static readonly ProcessExitConfiguration DefaultArchiveExitConfiguration =
+        StageTimeoutResolver.ResolveArchive(null, null);
 
     private readonly IProcessInvoker _processInvoker;
     private readonly string _xzBinary;
@@ -59,9 +59,15 @@ public class BuildArchiver : IBuildArchiver
     /// <param name="archiveFile">The archive file to create beside the per-rid folder.</param>
     /// <param name="format">One of <see cref="ArchiveFormats.All"/>.</param>
     /// <param name="cancellationToken"></param>
-    /// <exception cref="BuildStageException">The directory to archive does not exist, or the tar.xz step failed - most often the environment-not-tooled error naming a missing <c>xz</c> binary.</exception>
+    /// <param name="exitConfiguration">The bound for the <c>xz</c> child; null uses the 600-second default.</param>
+    /// <exception cref="BuildStageException">The directory to archive does not exist, the tar.xz step timed out, or it failed - most often the environment-not-tooled error naming a missing <c>xz</c> binary.</exception>
     /// <exception cref="ManifestException"><paramref name="format"/> is not a known archive format.</exception>
-    public async Task CreateArchiveAsync(DirectoryInfo sourceDirectory, FileInfo archiveFile, string format, CancellationToken cancellationToken)
+    public async Task CreateArchiveAsync(
+        DirectoryInfo sourceDirectory,
+        FileInfo archiveFile,
+        string format,
+        CancellationToken cancellationToken,
+        ProcessExitConfiguration? exitConfiguration = null)
     {
         ArgumentNullException.ThrowIfNull(sourceDirectory);
         ArgumentNullException.ThrowIfNull(archiveFile);
@@ -102,7 +108,7 @@ public class BuildArchiver : IBuildArchiver
         }
         else if (string.Equals(format, ArchiveFormats.TarXz, StringComparison.OrdinalIgnoreCase))
         {
-            await CreateTarXz(sourceDirectory, archiveFile, cancellationToken).ConfigureAwait(false);
+            await CreateTarXz(sourceDirectory, archiveFile, cancellationToken, exitConfiguration).ConfigureAwait(false);
         }
         else
         {
@@ -152,7 +158,11 @@ public class BuildArchiver : IBuildArchiver
     /// <param name="archiveFile">The .tar.xz file to create.</param>
     /// <param name="cancellationToken"></param>
     /// <exception cref="BuildStageException"><c>xz</c> is missing from PATH, exited nonzero, or wrote no output.</exception>
-    private async Task CreateTarXz(DirectoryInfo sourceDirectory, FileInfo archiveFile, CancellationToken cancellationToken)
+    private async Task CreateTarXz(
+        DirectoryInfo sourceDirectory,
+        FileInfo archiveFile,
+        CancellationToken cancellationToken,
+        ProcessExitConfiguration? exitConfiguration)
     {
         // Staged beside the archive so the final move stays on one volume; the doubled suffix
         // can never be mistaken for a real artifact ("<project>-<rid>.tar.xz.tar.xz").
@@ -162,7 +172,9 @@ public class BuildArchiver : IBuildArchiver
         try
         {
             await WriteTar(stagedTar, sourceDirectory, cancellationToken).ConfigureAwait(false);
-            await CompressWithSystemXz(stagedTar, stagedXz, archiveFile, cancellationToken).ConfigureAwait(false);
+            await CompressWithSystemXz(
+                    stagedTar, stagedXz, archiveFile, cancellationToken, exitConfiguration)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -186,19 +198,27 @@ public class BuildArchiver : IBuildArchiver
         string stagedTar,
         string stagedXz,
         FileInfo archiveFile,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ProcessExitConfiguration? exitConfiguration)
     {
         DeleteIfPresent(stagedXz);
 
+        ProcessExitConfiguration effectiveExitConfiguration =
+            exitConfiguration ?? DefaultArchiveExitConfiguration;
         BufferedProcessResult result;
 
         try
         {
             result = await _processInvoker.ExecuteBufferedAsync(
                     new ProcessConfiguration(_xzBinary, [stagedTar]),
-                    XzExitConfiguration,
+                    effectiveExitConfiguration,
                     cancellationToken)
                 .ConfigureAwait(false);
+        }
+        catch (CliInvokeTimeoutException)
+        {
+            throw new BuildStageException(
+                $"build: cannot create archive '{archiveFile.FullName}': '{_xzBinary}' timed out at the archive Stage's {StageTimeoutResolver.FormatBound(effectiveExitConfiguration)} bound.");
         }
         catch (Exception ex) when (ex is FileNotFoundException or Win32Exception)
         {

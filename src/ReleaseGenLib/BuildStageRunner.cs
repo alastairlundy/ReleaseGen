@@ -4,6 +4,7 @@ namespace ReleaseGenLib;
 
 using System.Linq;
 using CliInvoke.Core;
+using CliInvoke.Core.Exceptions;
 using Abstractions;
 using Models;
 
@@ -47,19 +48,22 @@ public sealed class BuildStageRunner : IBuildStageRunner
     /// </summary>
     private static readonly string[] StaleArchiveExtensions = [".zip", ".tar.gz", ".tar.xz"];
 
+    /// <summary>
+    /// Zip and tar.gz compress through managed streams with no timeout, so their plan prints no
+    /// bound; only tar.xz's <c>xz</c> child carries the archive Stage's bound.
+    /// </summary>
+    private static readonly ProcessExitConfiguration UnboundedArchiveExitConfiguration =
+        new(ProcessTimeoutPolicy.None);
+
     private readonly IManifestLoader _manifestLoader;
-    private readonly PlannedCommandRunner _plannedCommandRunner;
+    private readonly IProcessInvoker _processInvoker;
     private readonly IBuildArchiver _buildArchiver;
 
     public BuildStageRunner(IManifestLoader manifestLoader, IProcessInvoker processInvoker, IBuildArchiver buildArchiver)
     {
         _manifestLoader = manifestLoader;
+        _processInvoker = processInvoker;
         _buildArchiver = buildArchiver;
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker)
-        {
-            ExitConfiguration = ProcessExitConfiguration.WithMaxBufferedOutputBytes(
-                PlannedCommandRunner.StopgapExitConfiguration, MaxBufferedOutputBytes),
-        };
     }
 
     /// <inheritdoc />
@@ -68,6 +72,34 @@ public sealed class BuildStageRunner : IBuildStageRunner
     public async Task RunAsync(BuildStageRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // Publish children run under the Stage's bound; the archive child has its own,
+        // smaller bound so a stalled xz cannot hold the Stage indefinitely.
+        PlannedCommandRunner plannedCommandRunner = new(_processInvoker)
+        {
+            ExitConfiguration = ProcessExitConfiguration.WithMaxBufferedOutputBytes(
+                StageTimeoutResolver.Resolve(
+                    StageTimeoutResolver.StageKind.Build,
+                    request.ManifestTimeoutSeconds,
+                    request.TimeoutOverrideSeconds),
+                MaxBufferedOutputBytes),
+        };
+
+        ProcessExitConfiguration archiveExitConfiguration = StageTimeoutResolver.ResolveArchive(
+            request.ManifestArchiveTimeoutSeconds,
+            request.ArchiveTimeoutOverrideSeconds);
+
+        // Only tar.xz's xz child is bounded; zip and tar.gz report no bound so the plan does
+        // not claim a timeout the archiver never enforces for them.
+        PlannedCommandRunner boundedArchiveCommandRunner = new(_processInvoker)
+        {
+            ExitConfiguration = archiveExitConfiguration,
+        };
+
+        PlannedCommandRunner unboundedArchiveCommandRunner = new(_processInvoker)
+        {
+            ExitConfiguration = UnboundedArchiveExitConfiguration,
+        };
 
         Manifest manifest = request.Manifest;
         string[] runtimeIdentifiers = request.RuntimeIdentifierSubset ?? manifest.Build.RuntimeIdentifiers;
@@ -161,9 +193,25 @@ public sealed class BuildStageRunner : IBuildStageRunner
                         $"build: this publish targets '{target.Project}' for runtime identifier '{rid}'; a nonzero exit stops the stage at the first failing target and rid.",
                 };
 
-                BufferedProcessResult? result = await _plannedCommandRunner.RunAsync(
-                    publishCommand, request.RunMode, request.WriteLine, cancellationToken,
-                    request.WriteDiagnosisLine).ConfigureAwait(false);
+                BufferedProcessResult? result;
+                try
+                {
+                    result = await plannedCommandRunner.RunAsync(
+                        publishCommand, request.RunMode, request.WriteLine, cancellationToken,
+                        request.WriteDiagnosisLine).ConfigureAwait(false);
+                }
+                catch (CliInvokeTimeoutException)
+                {
+                    // A timer firing is a Stage timeout, never a user cancellation. Fail
+                    // through the same exception the nonzero-exit path uses.
+                    throw new BuildStageException(
+                        $"build: Stage timeout: the 'dotnet publish' child for target '{target.Project}' with runtime identifier '{rid}' timed out at the build Stage's {StageTimeoutResolver.FormatBound(plannedCommandRunner.ExitConfiguration)} bound.");
+                }
+                catch (OperationCanceledException)
+                {
+                    // A caller-requested cancellation keeps its path.
+                    throw;
+                }
 
                 // The dry-run report printed the plan; nothing ran, so there is no result to
                 // replay or fail on.
@@ -185,8 +233,9 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             continue;
                         }
 
-                        if (string.Equals(archiveFormat, ArchiveFormats.TarXz, StringComparison.Ordinal) &&
-                            !ArchiveFormats.SupportsTarXz(rid))
+                        bool isTarXz = string.Equals(archiveFormat, ArchiveFormats.TarXz, StringComparison.Ordinal);
+
+                        if (isTarXz && !ArchiveFormats.SupportsTarXz(rid))
                         {
                             request.WriteErrorLine?.Invoke(
                                 $"build: target '{target.Project}' with runtime identifier '{rid}' skips archive format '{ArchiveFormats.TarXz}': tar.xz cannot be produced for Windows-class or portable (any-*) runtime identifiers.");
@@ -204,12 +253,17 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             CommandLine =
                                 $"build: archiving '{outputDirectory.FullName}' to '{archiveFile.FullName}' ({archiveFormat}).",
                             ExecuteAsync = token => _buildArchiver.CreateArchiveAsync(
-                                outputDirectory, archiveFile, archiveFormat, token),
+                                outputDirectory, archiveFile, archiveFormat, token,
+                                isTarXz ? archiveExitConfiguration : null),
                             ArtifactPaths = [archiveFile.FullName],
                             Condition = $"output folder '{outputDirectory.FullName}' exists",
                         };
 
-                        await _plannedCommandRunner.RunAsync(
+                        PlannedCommandRunner archiveRunner = isTarXz
+                            ? boundedArchiveCommandRunner
+                            : unboundedArchiveCommandRunner;
+
+                        await archiveRunner.RunAsync(
                                 archiveCommand, request.RunMode, request.WriteLine, cancellationToken)
                             .ConfigureAwait(false);
                     }

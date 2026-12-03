@@ -1,3 +1,4 @@
+using CliInvoke.Core.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
 using ReleaseGen.Cli.Commands;
 using ReleaseGen.Cli.Helpers;
@@ -154,6 +155,51 @@ public class TestGateTests
                 // The gate consumes the test stage's own exit code, so a standalone
                 // publish cannot bypass a declared test section.
                 await Assert.That(console).Contains("running the test stage");
+                await Assert.That(_invoker.Invocations.Count).IsEqualTo(1);
+                await Assert.That(_invoker.Invocations[0].ArgumentList[0]).IsEqualTo("test");
+            }
+            finally
+            {
+                StageContext.Reset();
+            }
+        });
+    }
+
+    [Test]
+    public async Task A_timed_out_test_stage_blocks_publish_at_the_gate()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        string source = workspace.CreateDirectory("local-source");
+        workspace.WriteManifest(PackageManifest(source, declareTestSection: true));
+        StagePackage(workspace);
+
+        // The test child fires its bound instead of exiting nonzero on its own, so the gate
+        // consumes a timeout-shaped failure rather than an ordinary failed run.
+        _invoker.TimeoutFactory = configuration =>
+            string.Equals(configuration.ArgumentList[0], "test", StringComparison.Ordinal)
+                ? new CliInvokeTimeoutException("test child timed out", 1, null!, TimeSpan.FromSeconds(30))
+                : null;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            StageContext.Reset();
+
+            try
+            {
+                string console = await ConsoleCapture.CaptureAsync(async () =>
+                {
+                    int exitCode = await CliHarness.InvokeAsync(
+                        new PublishCommand(_manifestLoader, _invoker), "publish", "--api-key", "local-key");
+
+                    await Assert.That(exitCode).IsEqualTo(1);
+                });
+
+                // A fired bound fails the test stage through its timeout path, and the gate
+                // treats that exactly like any other failed test stage: blocked before the
+                // first push, with no cancellation wording anywhere.
+                await Assert.That(console).Contains("Stage timeout");
+                await Assert.That(console).Contains("blocked by the test gate");
+                await Assert.That(console).DoesNotContain("cancel");
                 await Assert.That(_invoker.Invocations.Count).IsEqualTo(1);
                 await Assert.That(_invoker.Invocations[0].ArgumentList[0]).IsEqualTo("test");
             }

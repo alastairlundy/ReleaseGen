@@ -39,7 +39,7 @@ public class PlannedCommandTests
     [Test]
     public async Task The_dry_run_prints_a_planned_command_without_executing_it()
     {
-        PlannedCommandRunner runner = new(_invoker);
+        PlannedCommandRunner runner = CreateRunner();
         PlannedCommand command = ProcessCommand();
         List<string> printed = [];
 
@@ -47,17 +47,34 @@ public class PlannedCommandTests
             command, StageRunMode.DryRun, printed.Add, CancellationToken.None);
 
         // The plan printed - command line and artifact paths - and nothing ran, so there is
-        // no process result to interpret.
+        // no process result to interpret. The Stage's resolved bound prints alongside them.
         await Assert.That(result).IsNull();
         await Assert.That(_invoker.Invocations.Count).IsEqualTo(0);
         await Assert.That(printed).Contains(command.CommandLine);
         await Assert.That(printed).Contains($"  artifact: release/App-win-x64");
+        await Assert.That(printed).Contains("timeout: 600s");
+    }
+
+    [Test]
+    public async Task A_stage_resolved_to_no_bound_prints_timeout_none()
+    {
+        PlannedCommandRunner runner = new(_invoker)
+        {
+            ExitConfiguration = new(ProcessTimeoutPolicy.None),
+        };
+        List<string> printed = [];
+
+        await runner.RunAsync(ProcessCommand(), StageRunMode.DryRun, printed.Add, CancellationToken.None);
+
+        // An explicitly unbounded Stage states that rather than printing a bound, so the
+        // plan never implies a timeout the Stage will not enforce.
+        await Assert.That(printed).Contains("timeout: none");
     }
 
     [Test]
     public async Task The_dry_run_print_and_the_real_run_share_one_plan()
     {
-        PlannedCommandRunner runner = new(_invoker);
+        PlannedCommandRunner runner = CreateRunner();
         PlannedCommand command = ProcessCommand();
         List<string> dryRunPrint = [];
         List<string> realRunPrint = [];
@@ -80,7 +97,7 @@ public class PlannedCommandTests
     [Test]
     public async Task A_guarded_side_effect_prints_as_conditional_without_running_its_guard()
     {
-        PlannedCommandRunner runner = new(_invoker);
+        PlannedCommandRunner runner = CreateRunner();
         bool guardRan = false;
         PlannedCommand archive = new()
         {
@@ -114,7 +131,7 @@ public class PlannedCommandTests
     [Test]
     public async Task Diagnosis_is_suppressed_when_unverified_and_reported_after_execution()
     {
-        PlannedCommandRunner runner = new(_invoker);
+        PlannedCommandRunner runner = CreateRunner();
         int diagnosisCalls = 0;
         List<string> diagnoses = [];
         PlannedCommand command = ProcessCommand(() =>
@@ -206,6 +223,20 @@ public class PlannedCommandTests
             await Assert.That(plannedLines).Contains(executed);
         });
     }
+
+    /// <summary>
+    /// One runner under the build Stage's resolved bound - what the resolver hands out when
+    /// neither the Manifest nor the command line names a timeout - so the runner-level tests
+    /// exercise the configuration a stage would actually supply.
+    /// </summary>
+    private PlannedCommandRunner CreateRunner() =>
+        new(_invoker)
+        {
+            ExitConfiguration = StageTimeoutResolver.Resolve(
+                StageTimeoutResolver.StageKind.Build,
+                manifestTimeoutSeconds: null,
+                overrideTimeoutSeconds: null),
+        };
 
     /// <summary>
     /// One fake external command: a spawn-shaped record whose process the recording invoker

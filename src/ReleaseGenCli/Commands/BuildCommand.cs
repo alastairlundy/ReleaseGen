@@ -1,4 +1,4 @@
-﻿/*
+/*
     ReleaseGen
     Copyright (C) 2024-2026  Alastair Lundy
 
@@ -26,7 +26,10 @@ using System.Diagnostics.CodeAnalysis;
 /// <c>release/</c> tree), and exits on manifest validation alone. <c>--verbose</c> is the
 /// other half of the record's audience: a real run under it shows each spawned command line,
 /// its raw output, and the record's cause line, and combining it with <c>--quiet</c> fails
-/// with the conflict error before the stage starts. Output stays local under
+/// with the conflict error before the stage starts. <c>--timeout &lt;seconds&gt;</c> overrides
+/// the build Stage's bound for this invocation only, taking precedence over the manifest and
+/// the default. <c>--archive-timeout &lt;seconds&gt;</c> overrides the separate bound on the
+/// <c>xz</c> compression child, 1 through 3600 seconds. Output stays local under
 /// <c>release/&lt;rid&gt;/&lt;project-name&gt;/</c> with per-target archives beside the rid
 /// folders - nothing is uploaded.
 /// </summary>
@@ -54,16 +57,33 @@ public sealed class BuildCommand : Command
 
         Option<bool> dryRunOption = CliOptions.CreateDryRun();
         Option<bool> verboseOption = CliOptions.CreateVerbose();
+        Option<int?> timeoutOption = CliOptions.CreateTimeout();
+        Option<int?> archiveTimeoutOption = CliOptions.CreateArchiveTimeout();
 
         Add(presetOption);
         Add(ridsOption);
         Add(dryRunOption);
         Add(verboseOption);
+        Add(timeoutOption);
+        Add(archiveTimeoutOption);
 
         SetAction(async (parseResult, cancellationToken) =>
         {
             if (!CliOutput.ApplyOutputModes(parseResult, verboseOption))
             {
+                return 1;
+            }
+
+            if (!CliOptions.TryValidateTimeoutOverride(parseResult.GetValue(timeoutOption), out string? timeoutRefusal))
+            {
+                CliOutput.Error(timeoutRefusal);
+                return 1;
+            }
+
+            if (!CliOptions.TryValidateArchiveTimeoutOverride(
+                    parseResult.GetValue(archiveTimeoutOption), out string? archiveTimeoutRefusal))
+            {
+                CliOutput.Error(archiveTimeoutRefusal);
                 return 1;
             }
 
@@ -126,6 +146,10 @@ public sealed class BuildCommand : Command
                     Manifest = manifest,
                     ManifestDirectory = manifestFile.Directory ?? new DirectoryInfo(Environment.CurrentDirectory),
                     Preset = preset,
+                    ManifestTimeoutSeconds = manifest.Build.Timeout,
+                    TimeoutOverrideSeconds = parseResult.GetValue(timeoutOption),
+                    ManifestArchiveTimeoutSeconds = manifest.Build.ArchiveTimeout,
+                    ArchiveTimeoutOverrideSeconds = parseResult.GetValue(archiveTimeoutOption),
                     RuntimeIdentifierSubset = ridSubset,
                     OutputRoot = new DirectoryInfo(Path.Combine(Environment.CurrentDirectory, "release")),
                     WriteLine = RouteStdoutLine,

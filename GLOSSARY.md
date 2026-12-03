@@ -6,7 +6,7 @@ The root configuration file that drives every stage of a ReleaseGen run.
 
 ## Stage
 
-One named phase of a ReleaseGen run, such as build, test, package, or publish.
+One named phase of a ReleaseGen run, such as build, test, packaging, or publish.
 
 ## Chained run
 
@@ -43,8 +43,28 @@ A mode in which every Stage runs its planning and read-only steps and reports wh
 
 ## Package kind
 
-What a target's package output is: a `nupkg` library package or a dotnet tool package. The kind drives the package stage's switches.
+What a target's package output is: a `nupkg` library package or a dotnet tool package. The kind drives the packaging stage's switches.
 
 ## Duplicate push
 
 A push that the package source declares as an already-present package id and version; the source is the judge of duplicates and ReleaseGen performs no pre-check.
+
+## Stage timeout
+
+The bound on how long a Stage's child process may run before ReleaseGen ends it. Resolved per Stage from a command-line override, the Manifest, or the default (specified in code), in precedence order.
+
+## Archive compression timeout
+
+The bound on the system `xz` child the build Stage spawns for `tar.xz` archives. Declared by `build.archiveTimeout`, defaulting to 600 seconds and capped at 3600, or overridden by the build command's `--archive-timeout` CLI argument, which takes precedence over `build.archiveTimeout` when both are supplied. Separate from a Stage timeout because it bounds one child, not every child the Stage spawns.
+
+## Timeout override
+
+A command-line argument that sets a Stage's timeout, taking precedence over the Manifest and the default (specified in code).
+
+## Timeout default
+
+The per-Stage default (specified in code) used when neither the override nor the Manifest specifies one.
+
+## Packaging stage
+
+The Stage that produces a target's package artifacts, a `nupkg` library package or a dotnet tool package, by spawning the pack command once per target. Distinct from the build Stage's archive creation, which packages release binaries into an archive format. The package command runs the packaging Stage.
