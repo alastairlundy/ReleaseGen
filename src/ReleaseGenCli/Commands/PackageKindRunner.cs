@@ -7,6 +7,7 @@
     file, You can obtain one at http://mozilla.org/MPL/2.0/.
 */
 
+using CliInvoke.Core.Exceptions;
 using ReleaseGen.Cli.Exceptions;
 
 namespace ReleaseGen.Cli.Commands;
@@ -31,11 +32,21 @@ namespace ReleaseGen.Cli.Commands;
 /// </summary>
 public sealed class PackageKindRunner
 {
-    private readonly PlannedCommandRunner _plannedCommandRunner;
+    private readonly IProcessInvoker _processInvoker;
+    private readonly ProcessExitConfiguration _exitConfiguration;
 
-    public PackageKindRunner(IProcessInvoker processInvoker)
+    /// <summary>
+    /// Creates the packaging Stage's runner.
+    /// </summary>
+    /// <param name="processInvoker">The CliInvoke invoker behind spawned pack records.</param>
+    /// <param name="exitConfiguration">
+    /// The packaging Stage's resolved configuration from <see cref="StageTimeoutResolver"/>,
+    /// handed to each target's pack child individually.
+    /// </param>
+    public PackageKindRunner(IProcessInvoker processInvoker, ProcessExitConfiguration exitConfiguration)
     {
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker);
+        _processInvoker = processInvoker;
+        _exitConfiguration = exitConfiguration;
     }
 
     /// <summary>
@@ -106,8 +117,29 @@ public sealed class PackageKindRunner
                 $"package: this pack produces the '{kind}' artifact for '{projectName}'; a nonzero exit fails the stage naming the target, kind, and exit code.",
         };
 
-        BufferedProcessResult? result = await _plannedCommandRunner.RunAsync(
-            command, runMode, writeLine, cancellationToken, writeDiagnosisLine).ConfigureAwait(true);
+        // One runner per pack child: each child gets its own full bound, not a Stage-wide clock.
+        PlannedCommandRunner packRunner = new(_processInvoker)
+        {
+            ExitConfiguration = _exitConfiguration,
+        };
+
+        BufferedProcessResult? result;
+        try
+        {
+            result = await packRunner.RunAsync(
+                command, runMode, writeLine, cancellationToken, writeDiagnosisLine).ConfigureAwait(true);
+        }
+        catch (CliInvokeTimeoutException)
+        {
+            // The bound fired, not a user cancellation; fail through the nonzero-exit exception.
+            throw new PackageStageException(
+                $"package: Stage timeout: the 'dotnet pack' child for target '{projectName}' with kind '{kind}' timed out at the packaging Stage's {StageTimeoutResolver.FormatBound(_exitConfiguration)} bound.");
+        }
+        catch (OperationCanceledException)
+        {
+            // A caller-requested cancellation keeps its path.
+            throw;
+        }
 
         if (result is null)
         {

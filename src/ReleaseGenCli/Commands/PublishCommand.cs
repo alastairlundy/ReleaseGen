@@ -7,6 +7,7 @@
     file, You can obtain one at http://mozilla.org/MPL/2.0/.
 */
 
+using CliInvoke.Core.Exceptions;
 using ReleaseGen.Cli.Exceptions;
 using ReleaseGen.Cli.Localizations;
 using ReleaseGen.Cli.Resolvers;
@@ -36,6 +37,8 @@ namespace ReleaseGen.Cli.Commands;
 /// manifest validation alone. A real run under <c>--verbose</c> shows each push's command line
 /// (key redacted), its raw output, and its cause line, while <c>--quiet</c> together with
 /// <c>--verbose</c> fails with the conflict error before the stage starts.
+/// <c>--timeout &lt;seconds&gt;</c> overrides the publish Stage's bound for this invocation
+/// only, taking precedence over the manifest and the default.
 /// </summary>
 /// <remarks>
 /// Packages are the package stage's local product: each declared package kind maps to
@@ -53,7 +56,9 @@ public sealed class PublishCommand : Command
 {
     private readonly IManifestLoader _manifestLoader;
     private readonly IProcessInvoker _processInvoker;
-    private readonly PlannedCommandRunner _plannedCommandRunner;
+
+    // Assigned in the action once the Manifest is loaded; no push or plan is built before that.
+    private PlannedCommandRunner _plannedCommandRunner = null!;
 
     /// <summary>
     /// The environment-variable channel for the API key, consulted when the
@@ -78,7 +83,6 @@ public sealed class PublishCommand : Command
     {
         _manifestLoader = manifestLoader;
         _processInvoker = processInvoker;
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker);
         Option<string?> apiKeyOption = new("--api-key")
         {
             Description =
@@ -95,16 +99,24 @@ public sealed class PublishCommand : Command
 
         Option<bool> dryRunOption = CliOptions.CreateDryRun();
         Option<bool> verboseOption = CliOptions.CreateVerbose();
+        Option<int?> timeoutOption = CliOptions.CreateTimeout();
 
         Add(apiKeyOption);
         Add(skipDuplicateOption);
         Add(dryRunOption);
         Add(verboseOption);
+        Add(timeoutOption);
 
         SetAction(async (parseResult, cancellationToken) =>
         {
             if (!CliOutput.ApplyOutputModes(parseResult, verboseOption))
             {
+                return 1;
+            }
+
+            if (!CliOptions.TryValidateTimeoutOverride(parseResult.GetValue(timeoutOption), out string? timeoutRefusal))
+            {
+                CliOutput.Error(timeoutRefusal);
                 return 1;
             }
 
@@ -116,6 +128,16 @@ public sealed class PublishCommand : Command
             {
                 FileInfo manifestFile = manifestLoader.FindManifestFile(new DirectoryInfo(Environment.CurrentDirectory));
                 Manifest manifest = manifestLoader.LoadFromFile(manifestFile);
+
+                // The runner's bound: command-line override, then the Manifest's value, then
+                // the publish default. Both the dry-run plan and every executed push use it.
+                _plannedCommandRunner = new PlannedCommandRunner(_processInvoker)
+                {
+                    ExitConfiguration = StageTimeoutResolver.Resolve(
+                        StageTimeoutResolver.StageKind.Publish,
+                        manifest.Publish.Timeout,
+                        overrideTimeoutSeconds: parseResult.GetValue(timeoutOption)),
+                };
 
                 // Resolved exactly once, immediately after the load, and consumed by both
                 // the plan path and the run path below: one decision, and the conflict line
@@ -224,7 +246,13 @@ public sealed class PublishCommand : Command
                         cancellationToken.ThrowIfCancellationRequested();
 
                         bool skipped = await PushAsync(
-                            push, source, apiKey, pushEnvironmentKey, skipDecision, cancellationToken).ConfigureAwait(true);
+                            push,
+                            source,
+                            apiKey,
+                            pushEnvironmentKey,
+                            skipDecision,
+                            _plannedCommandRunner.ExitConfiguration,
+                            cancellationToken).ConfigureAwait(true);
 
                         if (skipped)
                         {
@@ -254,6 +282,19 @@ public sealed class PublishCommand : Command
                     $"publish: pushed {pushedCount} package(s){kindsClause} across {manifest.Targets.Count} target(s) to {sources.Length} source(s) in manifest target order; skipped {skippedCount} package(s).");
 
                 return 0;
+            }
+            catch (CliInvokeTimeoutException)
+            {
+                // Fallback for a timeout raised outside a planned push child.
+                CliOutput.Error(
+                    $"publish: Stage timeout: a 'dotnet nuget push' child timed out at the publish Stage's {StageTimeoutResolver.FormatBound(_plannedCommandRunner.ExitConfiguration)} bound.");
+                return 1;
+            }
+            catch (OperationCanceledException ex)
+            {
+                // A user cancellation is not a timeout and keeps its path.
+                CliOutput.Error(ex.Message);
+                return 1;
             }
             catch (Exception ex)
             {
@@ -616,6 +657,9 @@ public sealed class PublishCommand : Command
     /// <param name="apiKey">The API key from the API-key channels; never printed.</param>
     /// <param name="environmentApiKey">Whether the installed SDK takes the key from NUGET_API_KEY.</param>
     /// <param name="skipDecision">The once-resolved skip decision; its <c>SkipEnabled</c> appends the switch.</param>
+    /// <param name="exitConfiguration">
+    /// The publish Stage's resolved configuration, applied to this push child on its own.
+    /// </param>
     /// <param name="cancellationToken">The stage's cancellation token.</param>
     /// <returns>True when the source declared this push a duplicate and it counted as skipped; false when it counted as pushed.</returns>
     private async Task<bool> PushAsync(
@@ -624,12 +668,34 @@ public sealed class PublishCommand : Command
         string apiKey,
         bool environmentApiKey,
         SkipDuplicatesDecision skipDecision,
+        ProcessExitConfiguration exitConfiguration,
         CancellationToken cancellationToken)
     {
         PlannedCommand command = BuildPushCommand(push, source, apiKey, environmentApiKey, skipDecision);
 
-        BufferedProcessResult? result = await _plannedCommandRunner.RunAsync(
-            command, StageRunMode.Execute, CliOutput.Note, cancellationToken, CliOutput.Cause).ConfigureAwait(true);
+        // A fresh runner per push: each child gets its own full bound, not a Stage-wide clock.
+        PlannedCommandRunner pushRunner = new(_processInvoker)
+        {
+            ExitConfiguration = exitConfiguration,
+        };
+
+        BufferedProcessResult? result;
+        try
+        {
+            result = await pushRunner.RunAsync(
+                command, StageRunMode.Execute, CliOutput.Note, cancellationToken, CliOutput.Cause).ConfigureAwait(true);
+        }
+        catch (CliInvokeTimeoutException)
+        {
+            // The bound fired, not a user cancellation; fail through the Stage's exception path.
+            throw new PublishStageException(
+                $"publish: Stage timeout: the 'dotnet nuget push' child for package '{push.PackageFile.Name}' (kind '{push.Kind}', target '{push.TargetProject}') to source '{source}' timed out at the publish Stage's {StageTimeoutResolver.FormatBound(exitConfiguration)} bound.");
+        }
+        catch (OperationCanceledException)
+        {
+            // A caller-requested cancellation keeps its path.
+            throw;
+        }
 
         if (result is null)
         {

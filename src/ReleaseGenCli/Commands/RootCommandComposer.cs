@@ -1,4 +1,4 @@
-﻿/*
+/*
     ReleaseGen
     Copyright (C) 2024-2026  Alastair Lundy
 
@@ -23,10 +23,18 @@ public static class RootCommandComposer
         RootCommand rootCommand = new(
             "Opinionated .NET CLI for building, packaging, and publishing .NET projects.");
 
-        IProcessInvoker processInvoker = services.GetRequiredService<IProcessInvoker>();
+        // Commands take the registered abstraction, so a host-provided IManifestLoader stays in
+        // use. Only the default concrete loader has a warning sink; wiring it here reaches that
+        // registration without replacing the interface the commands receive.
         IManifestLoader manifestLoader = services.GetRequiredService<IManifestLoader>();
+        if (services.GetService<ManifestLoader>() is { } defaultManifestLoader)
+        {
+            defaultManifestLoader.WarningSink = CliOutput.Warning;
+        }
+
+        IProcessInvoker processInvoker = services.GetRequiredService<IProcessInvoker>();
         IBuildStageRunner buildStageRunner = services.GetRequiredService<IBuildStageRunner>();
-        
+
         rootCommand.Add(new InitCommand(services.GetRequiredService<IProjectInfoProvider>()));
         rootCommand.Add(new BuildCommand(manifestLoader, buildStageRunner));
         rootCommand.Add(new TestCommand(manifestLoader, processInvoker));

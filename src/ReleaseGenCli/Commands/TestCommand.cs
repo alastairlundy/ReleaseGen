@@ -9,21 +9,17 @@
 
 namespace ReleaseGen.Cli.Commands;
 
+using CliInvoke.Core.Exceptions;
+
 /// <summary>
-/// The test stage: <c>dotnet test</c> through CliInvoke on the projects the manifest's
-/// test section names, or once from the current directory when the section lists none.
-/// A declared section that exits nonzero fails the stage with a one-line error naming the
-/// project and the exit code and returns 1, so a chained run aborts before publish;
-/// a manifest with no test section warns and returns 0 - the test gate passes by
-/// default. Each test invocation is a shared planned record: the run mode decides at the
-/// runner boundary whether the stage executes it or prints it without running anything, and
-/// <c>--dry-run</c> is that flag - it prints the invocation plan, runs no tests, writes no
-/// <c>TestResults/</c>, and exits on manifest validation alone. A real run under
-/// <c>--verbose</c> shows the invocation's command line, its raw output, and the record's
-/// cause line; <c>--quiet</c> together with <c>--verbose</c> fails with the conflict error
-/// before the stage starts.
-/// The stage records its gate outcome for the publish stage to consume;
-/// there is no runner-override key or gate-forcing flag.
+/// The test stage: <c>dotnet test</c> on the projects the manifest's test section names, or
+/// once from the current directory when it lists none. A declared section that exits nonzero
+/// fails the stage and returns 1, so a chained run aborts before publish; a manifest with no
+/// test section warns and returns 0. <c>--dry-run</c> prints the plan and writes nothing.
+/// A real run under <c>--verbose</c> shows the command line, raw output, and cause line;
+/// <c>--quiet</c> with <c>--verbose</c> fails before the stage starts. <c>--timeout &lt;seconds&gt;</c>
+/// overrides the test Stage's bound for this invocation only. The stage records its gate
+/// outcome for the publish stage to consume.
 /// </summary>
 /// <remarks>
 /// Output reaches the console only through the conventions layer: stdout lines become
@@ -34,23 +30,32 @@ namespace ReleaseGen.Cli.Commands;
 public sealed class TestCommand : Command
 {
     private readonly IManifestLoader _manifestLoader;
-    private readonly PlannedCommandRunner _plannedCommandRunner;
+
+    // Assigned in the action once the Manifest is loaded; nothing runs a record before that.
+    private PlannedCommandRunner _plannedCommandRunner = null!;
 
     public TestCommand(IManifestLoader manifestLoader, IProcessInvoker processInvoker) :
         base("test", "Runs dotnet test on the manifest's test projects.")
     {
         _manifestLoader = manifestLoader;
-        _plannedCommandRunner = new PlannedCommandRunner(processInvoker);
 
         Option<bool> dryRunOption = CliOptions.CreateDryRun();
         Option<bool> verboseOption = CliOptions.CreateVerbose();
+        Option<int?> timeoutOption = CliOptions.CreateTimeout();
         Add(dryRunOption);
         Add(verboseOption);
+        Add(timeoutOption);
 
         SetAction(async (parseResult, cancellationToken) =>
         {
             if (!CliOutput.ApplyOutputModes(parseResult, verboseOption))
             {
+                return 1;
+            }
+
+            if (!CliOptions.TryValidateTimeoutOverride(parseResult.GetValue(timeoutOption), out string? timeoutRefusal))
+            {
+                CliOutput.Error(timeoutRefusal);
                 return 1;
             }
 
@@ -73,7 +78,16 @@ public sealed class TestCommand : Command
                     CliOutput.Warning("test: no test section in the manifest; the test gate passes by default.");
                     return 0;
                 }
-                
+
+                // The runner's bound: command-line override, then the Manifest's value, then the test default.
+                _plannedCommandRunner = new PlannedCommandRunner(processInvoker)
+                {
+                    ExitConfiguration = StageTimeoutResolver.Resolve(
+                        StageTimeoutResolver.StageKind.Test,
+                        manifest.Test.Timeout,
+                        overrideTimeoutSeconds: parseResult.GetValue(timeoutOption)),
+                };
+
                 int exitCode = await RunTestsAsync(
                     manifest.Test.Projects,
                     manifestFile.Directory!.FullName,
@@ -101,6 +115,20 @@ public sealed class TestCommand : Command
                 TestGateResult gateResult = TestGateResult.FromStage(exitCode, hasTestSection: true);
 
                 return gateResult.Outcome == TestGateOutcome.Passed ? 0 : 1;
+            }
+            catch (CliInvokeTimeoutException)
+            {
+                // Fallback for a timeout raised outside a planned test child; the child-level
+                // catch below adds the project detail when the child is known.
+                CliOutput.Error(
+                    $"test: Stage timeout: a 'dotnet test' child timed out at the test Stage's {StageTimeoutResolver.FormatBound(_plannedCommandRunner.ExitConfiguration)} bound.");
+                return 1;
+            }
+            catch (OperationCanceledException ex)
+            {
+                // A user cancellation keeps its existing error-and-1 path and never reads as a timeout.
+                CliOutput.Error(ex.Message);
+                return 1;
             }
             catch (Exception ex)
             {
@@ -183,8 +211,29 @@ public sealed class TestCommand : Command
 
         // The runner surfaces the record's cause line only after a real run has verified
         // something; CliOutput.Cause prints it under --verbose and drops it otherwise.
-        BufferedProcessResult? result = await _plannedCommandRunner.RunAsync(
-            command, runMode, CliOutput.Note, cancellationToken, CliOutput.Cause).ConfigureAwait(true);
+        BufferedProcessResult? result;
+        try
+        {
+            result = await _plannedCommandRunner.RunAsync(
+                command, runMode, CliOutput.Note, cancellationToken, CliOutput.Cause).ConfigureAwait(true);
+        }
+        catch (CliInvokeTimeoutException)
+        {
+            // The Stage's bound fired. A timed-out test Stage is a failed test Stage, so the
+            // publish gate still sees a failure.
+            string child = project is null
+                ? "the 'dotnet test' child from the current directory"
+                : $"the 'dotnet test' child for project '{project}'";
+            CliOutput.Error(
+                $"test: Stage timeout: {child} timed out at the test Stage's {StageTimeoutResolver.FormatBound(_plannedCommandRunner.ExitConfiguration)} bound.");
+            return 1;
+        }
+        catch (OperationCanceledException ex)
+        {
+            // A user cancellation is not a timeout and keeps its path.
+            CliOutput.Error(ex.Message);
+            return 1;
+        }
 
         if (result is null)
         {
