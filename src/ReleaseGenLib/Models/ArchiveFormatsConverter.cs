@@ -5,9 +5,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 /// <summary>
-/// Reads a target's <c>archiveFormats</c> key as a bare string (<c>"zip"</c>), a JSON array
+/// Reads a target's <c>archiveFormats</c> key as a single string (<c>"zip"</c>), a JSON array
 /// (<c>["zip","tar.gz"]</c>), or a JSON object keyed by runtime identifier whose values use the
-/// same string-or-list rule. The three shapes are mutually exclusive. A token mixing a string or
+/// same string-or-list rule. The three shapes are mutually exclusive. A rid key that appears
+/// twice in the object fails parse naming the key and the rid. A token mixing a string or
 /// list with a rid-keyed object fails parse with an error naming the key. The string and array
 /// shapes normalize into <see cref="ArchiveFormatsSpec.Formats"/>, and the object shape into
 /// <see cref="ArchiveFormatsSpec.PerRid"/>, so the strict source-generated parse never sees a
@@ -62,12 +63,17 @@ public sealed class ArchiveFormatsConverter : JsonConverter<ArchiveFormatsSpec>
                         throw Malformed();
                     }
 
-                    perRid[rid] = reader.TokenType switch
+                    string[] formats = reader.TokenType switch
                     {
                         JsonTokenType.String => [reader.GetString() ?? string.Empty],
                         JsonTokenType.StartArray => ReadFormatList(ref reader),
                         _ => throw Malformed(),
                     };
+
+                    if (!perRid.TryAdd(rid, formats))
+                    {
+                        throw DuplicateRid(rid);
+                    }
                 }
 
                 throw Malformed();
@@ -139,4 +145,7 @@ public sealed class ArchiveFormatsConverter : JsonConverter<ArchiveFormatsSpec>
 
     private static JsonException Malformed() =>
         new($"The JSON key '{Key}' must be a string, an array of strings, or an object keyed by runtime identifier with string or string-array values.");
+
+    private static JsonException DuplicateRid(string rid) =>
+        new($"The JSON key '{Key}' declares the runtime identifier '{rid}' more than once; remove the duplicate '{rid}' entry.");
 }

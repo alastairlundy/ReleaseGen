@@ -263,6 +263,58 @@ public class ArchiveTests
     }
 
     [Test]
+    public async Task An_empty_list_for_one_rid_fails_the_build_before_any_publish()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": [] } } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            // Validation rejects the empty entry. The error names the target, the rid,
+            // and 'none' as the fix. Nothing publishes.
+            await Assert.That(console).Contains("src/Alpha/Alpha.csproj");
+            await Assert.That(console).Contains("'win-x64'");
+            await Assert.That(console).Contains("'none'");
+            await Assert.That(console.Contains("outside the bounds", StringComparison.Ordinal)).IsFalse();
+            await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task None_for_one_rid_in_the_map_archives_nothing_for_that_rid()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "none", "linux-x64": "zip" } } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+
+            // The win-x64 publish still runs. It writes no archive. The linux-x64 zip
+            // still archives.
+            await Assert.That(Directory.Exists(Path.Combine(releaseRoot, "win-x64", "Alpha"))).IsTrue();
+            await Assert.That(Directory.GetFiles(releaseRoot, "Alpha-win-x64*").Length).IsEqualTo(0);
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.zip"))).IsTrue();
+        });
+    }
+
+    [Test]
     public async Task Tar_xz_is_skipped_per_windows_rid_with_one_warning_each()
     {
         using TestWorkspace workspace = TestWorkspace.Create();

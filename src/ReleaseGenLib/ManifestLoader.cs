@@ -290,17 +290,25 @@ public sealed class ManifestLoader : IManifestLoader
     /// Checks one declared format set. Every value must be known and appear at most once.
     /// The flat list is checked once per target, a rid-keyed list once per map entry, and
     /// every error names the rid alongside the target. The known check fixes each accepted
-    /// format to one spelling, so ordinal comparison catches duplicates.
+    /// format to one spelling, so ordinal comparison catches duplicates. A rid entry with
+    /// no formats fails validation. The error names 'none' as the way to archive nothing
+    /// for that rid.
     /// </summary>
     /// <param name="target">The target whose declared formats are checked.</param>
     /// <param name="formats">The flat format list, or one rid's format list.</param>
     /// <param name="rid">The rid owning a map entry, or null for the flat list.</param>
-    /// <exception cref="ManifestException">A format is unknown or duplicated.</exception>
+    /// <exception cref="ManifestException">A format is unknown or duplicated, or a rid entry is empty.</exception>
     private static void ValidateArchiveFormats(ManifestTarget target, string[] formats, string? rid = null)
     {
         string subject = rid is null
             ? $"the target '{target.Project}'"
             : $"the target '{target.Project}' for the runtime identifier '{rid}'";
+
+        if (rid is not null && formats.Length == 0)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: {subject} declares an empty 'archiveFormats' entry; declare at least one format for '{rid}', use '{ArchiveFormats.None}' to archive nothing for '{rid}', or remove the '{rid}' entry to use the rid OS family defaults.");
+        }
 
         List<string> declaredFormats = [];
 
@@ -333,7 +341,7 @@ public sealed class ManifestLoader : IManifestLoader
     /// </summary>
     /// <param name="manifest">The parsed manifest, holding the declared runtime identifiers.</param>
     /// <param name="target">The target whose rid map is checked.</param>
-    /// <exception cref="ManifestException">A key names an undeclared rid, a value is unknown or duplicated, or a rid's only format cannot be produced.</exception>
+    /// <exception cref="ManifestException">A key names an undeclared rid, a value is unknown, duplicated, or empty, or a rid's only format cannot be produced.</exception>
     private static void ValidateArchiveFormatMap(Manifest manifest, ManifestTarget target)
     {
         if (target.ArchiveFormats.PerRid is not IReadOnlyDictionary<string, string[]> perRid)

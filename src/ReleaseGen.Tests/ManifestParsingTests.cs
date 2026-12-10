@@ -316,6 +316,37 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task A_duplicate_rid_key_in_the_archive_formats_map_fails_parse_naming_the_key_and_the_rid()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "zip", "win-x64": "tar.gz" } } ] }"""));
+
+        // The first entry for a rid must not disappear without an error.
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("archiveFormats");
+        await Assert.That(exception.Message).Contains("'win-x64'");
+        await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task An_empty_flat_list_and_an_empty_object_validate_like_an_absent_key()
+    {
+        Manifest flatEmpty = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": [] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+        Manifest objectEmpty = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { } } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        _loader.Validate(flatEmpty, ManifestFileAtTemp());
+        _loader.Validate(objectEmpty, ManifestFileAtTemp());
+
+        // Both empty shapes leave resolution to the run time defaults.
+        await Assert.That(flatEmpty.Targets[0].ArchiveFormats.Formats.Length).IsEqualTo(0);
+        await Assert.That(flatEmpty.Targets[0].ArchiveFormats.PerRid).IsNull();
+        await Assert.That(objectEmpty.Targets[0].ArchiveFormats.PerRid!.Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task A_malformed_archive_formats_token_fails_parse_naming_the_key()
     {
         ManifestException exception = Capture.Exception<ManifestException>(
@@ -530,6 +561,24 @@ public class ManifestParsingTests
         await Assert.That(exception.Message).Contains("win-x64");
         await Assert.That(exception.Message).Contains("'zip' more than once");
         await Assert.That(exception.Message.Contains("'tar.gz' more than once", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
+    public async Task An_empty_list_for_one_rid_in_the_archive_formats_map_fails_validation_naming_the_fix()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": [] } } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // The error names 'none' as the way to archive nothing for that rid. It also
+        // names removing the entry, which keeps the defaults for that rid.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'win-x64'");
+        await Assert.That(exception.Message).Contains("empty");
+        await Assert.That(exception.Message).Contains("'none'");
+        await Assert.That(exception.Message).Contains("remove the 'win-x64' entry");
     }
 
     [Test]
