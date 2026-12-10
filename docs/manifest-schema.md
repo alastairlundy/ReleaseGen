@@ -32,9 +32,9 @@ multiple artifact kinds.
 |-----|------|----------|---------|
 | `project` | string | Yes | Path to the project file or directory. Relative paths resolve from the Manifest's directory. |
 | `kinds` | string[] | Yes | The artifact kinds this target declares. Only declared kinds are produced. |
-| `archiveFormats` | string or string[] | No (default resolves per rid) | The archive formats for this target's executables-kind outputs: `zip`, `tar.gz`, `tar.xz`, or `none`. Accepts a bare string or a list, and each declared format produces one archive per (target, rid); a format may appear at most once. A duplicate fails validation. Archiving is opt-out, not opt-in. Package kinds are never archived. |
+| `archiveFormats` | string, string[], or object | No (default resolves per rid OS family) | The archive formats for this target's executables-kind outputs: `zip`, `tar.gz`, `tar.xz`, or `none`. Accepts a single string, a list, or an object keyed by rid; each declared format produces one archive per (target, rid), and a format may appear at most once per target or rid. A duplicate format fails validation, and a duplicate rid key fails parse. Archiving is opt-out, not opt-in. Package kinds are never archived. |
 
-`archiveFormats` accepts either JSON spelling, and both normalize to one list at parse time:
+`archiveFormats` accepts three JSON spellings:
 
 ```json
 "archiveFormats": "zip"
@@ -44,28 +44,39 @@ multiple artifact kinds.
 "archiveFormats": ["zip", "tar.gz"]
 ```
 
-Every list entry must be a known format; an unknown value fails validation with an error naming the target, the value, and the known set. A token shape other than a string or a string list (for example a number, an object, or an explicit `null`) fails parse, naming the key. The key was named `archive` (single string only) in earlier releases. That name is a breaking rename and now fails strict parse like any unknown field.
+```json
+"archiveFormats": {
+  "win-x64": "zip",
+  "linux-x64": ["zip", "tar.gz"]
+}
+```
+
+The string and list spellings declare one format set for every rid of the target. The object spelling, called the rid-map form, keys each entry by a runtime identifier; an entry's value uses the same string-or-list rule. The three spellings are mutually exclusive for one key, and a value that mixes a flat format list with a rid map fails strict parse naming the `archiveFormats` key. A rid key that appears twice in the object fails parse naming the key and the rid. Any other token shape fails parse naming the key: a number, an explicit `null`, a non-string list entry, or a map value that is not a string or a string list.
+
+Every declared format must be known. An unknown value fails validation naming the target, the rid when it came from a map entry, the value, and the known formats. A format declared twice fails naming the target, the rid when applicable, the format, and the fix. Map keys must spell a rid exactly as it appears in `build.runtimeIdentifiers`; globs and prefixes are not keys. A key naming an undeclared rid fails validation naming the target, the key, the rid, the declared rid list, and the fix. A rid entry with an empty list fails validation naming the target, the rid, and the fix. Declare at least one format for the rid, declare `none` to archive nothing for that rid, or remove the entry so the rid uses the defaults below.
+
+A rid declared in `build.runtimeIdentifiers` but absent from a rid map falls back to the absent-key defaults below. The map is an override, not an exhaustive list, so a missing key never fails the parse. Two empty shapes also resolve to those defaults. A flat empty list (`"archiveFormats": []`) applies the defaults to every rid, as an absent key does. An empty object (`"archiveFormats": {}`) applies the defaults to every rid. An empty list inside the object is different. It names one rid and declares no formats for it, so validation rejects it. Use `none` for that rid to archive nothing, or omit the rid to keep the defaults. The key was named `archive` (single string only) in earlier releases. That name is a breaking rename and now fails strict parse like any unknown field.
 
 ### Absent-key defaults
 
-When a target declares no `archiveFormats` key, the default set resolves from the rid class. Archiving stays opt-out, and `tar.xz` is never a default on any platform:
+When a target declares no `archiveFormats` key, or when a rid is missing from a rid-map form, the default set resolves from the rid OS family. Archiving stays opt-out, and `tar.xz` is never a default in any family:
 
-| RID class | Example rids | Default `archiveFormats` |
-|-----------|--------------|--------------------------|
-| Windows-class | `win-x64`, `win-arm64` | `zip` |
-| Portable `any-*` (carve-out) | `any-x64`, `any-arm64` | `zip`; the portable RIDs follow the Windows rule regardless of host OS |
+| RID OS family | Example rids | Default `archiveFormats` |
+|---------------|--------------|--------------------------|
+| Windows-family | `win-x64`, `win-arm64` | `zip` |
+| Portable `any-*` (carve-out) | `any-x64`, `any-arm64` | `zip`; the portable rids follow the Windows rule regardless of host OS |
 | Unix-based | `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64` | `zip`, `tar.gz` |
 
-An explicit `archiveFormats` key overrides this table for every RID of the target. Each resolved format produces one archive per (target, RID).
+A flat `archiveFormats` value overrides this table for every rid of the target. A rid-map form overrides only the rids it names; the remaining declared rids resolve from this table. Each resolved format produces one archive per (target, rid).
 
-`releasegen init` seeds the full default set explicitly for a target whose project is an executable, `"archiveFormats": ["zip", "tar.gz"]`, so the default is visible in the written file instead of hiding behind an absent key; trim the list to the RID class you actually declare. `tar.xz` is never seeded. See the [command reference](commands.md#init).
+`releasegen init` seeds the full default set explicitly for a target whose project is an executable, `"archiveFormats": ["zip", "tar.gz"]`, so the default is visible in the written file instead of hiding behind an absent key; trim the list to the rid OS family you actually declare. `tar.xz` is never seeded. See the [command reference](commands.md#init).
 
-### `tar.xz` and Windows-class or portable rids
+### `tar.xz` and Windows-family or portable rids
 
-`tar.xz` is opt-in only. Neither Windows-class (`win-*`) nor portable (`any-*`) rids produce it. Two outcomes follow when a manifest declares it:
+`tar.xz` is opt-in only. Neither Windows-family (`win-*`) nor portable (`any-*`) rids produce it. Two outcomes follow when a manifest declares it:
 
-- A target declaring `tar.xz` as its **only** format fails validation when the Manifest names a Windows-class or portable rid: the error names the target, the conflicting rids, and the fix. Declare another format such as `zip`, or remove those runtime identifiers.
-- A target declaring `tar.xz` **alongside** another format (for example `["zip", "tar.xz"]`) validates; the build stage skips `tar.xz` for each Windows-class or portable rid and prints one warning per skipped (target, RID) pair. See the [command reference](commands.md#build). Unix-based RIDs in the same target are unaffected by the skip.
+- A target declaring `tar.xz` as its **only** flat format fails validation when the Manifest names a Windows-family or portable rid: the error names the target, the conflicting rids, and the fix. Declare another format such as `zip`, or remove those runtime identifiers. A rid-map entry declaring `tar.xz` alone for a rid that cannot produce it fails with an error naming the target, the rid, and the fix.
+- A target declaring `tar.xz` **alongside** another format (for example `["zip", "tar.xz"]`) validates; the build stage skips `tar.xz` for each Windows-family or portable rid and prints one warning per skipped (target, rid) pair. See the [command reference](commands.md#build). Unix-based rids in the same target are unaffected by the skip.
 
 The artifact kind vocabulary is exactly:
 

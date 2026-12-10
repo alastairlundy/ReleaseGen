@@ -17,13 +17,13 @@ public static class ArchiveFormats
 
     /// <summary>
     /// Gzip-compressed tar archive via System.Formats.Tar plus GZipStream. The second member
-    /// of the absent-key default set for Unix-based rid classes.
+    /// of the absent-key default set for Unix-based rids.
     /// </summary>
     public const string TarGz = "tar.gz";
 
     /// <summary>
     /// Xz-compressed tar archive. Strictly opt-in: never a default on any platform, and never
-    /// produced for Windows-class or the portable <c>any-*</c> rids, which skip it per rid with
+    /// produced for Windows-family or portable <c>any-*</c> rids, which skip it per rid with
     /// one warning each (or fail manifest validation when it is the target's only declared
     /// format against those rids).
     /// </summary>
@@ -46,10 +46,11 @@ public static class ArchiveFormats
     public static bool IsKnown(string format) => format is Zip or TarGz or TarXz or None;
 
     /// <summary>
-    /// The absent-key default format set for one rid: zip alone for Windows-class and the
+    /// The absent-key default format set for one rid: zip alone for Windows-family and
     /// portable <c>any-*</c> rids, zip plus tar.gz for Unix-based rids. tar.xz is never a
     /// default on any platform - it is always an explicit opt-in. An explicit
-    /// <c>archiveFormats</c> key overrides this set entirely.
+    /// <c>archiveFormats</c> key overrides this set entirely, and a rid-keyed map that omits
+    /// a rid uses these defaults for that rid.
     /// </summary>
     /// <param name="rid">The runtime identifier the archives are produced for.</param>
     /// <returns>The default format set, one entry per format the rid produces by default.</returns>
@@ -57,10 +58,10 @@ public static class ArchiveFormats
         SupportsTarXz(rid) ? [Zip, TarGz] : [Zip];
 
     /// <summary>
-    /// Whether tar.xz may be produced for <paramref name="rid"/>. Windows-class rids
-    /// (<c>win-*</c>) and the portable <c>any-*</c> rids follow the Windows rule and never
-    /// produce tar.xz, regardless of the host OS; every other rid class is Unix-based and
-    /// may produce it. Explicit <c>tar.gz</c> keys stay honored for every rid class.
+    /// Whether tar.xz may be produced for <paramref name="rid"/>. Windows-family rids
+    /// (<c>win-*</c>) and portable <c>any-*</c> rids never produce tar.xz, regardless of
+    /// the host OS; Unix-based rids may produce it. Explicit <c>tar.gz</c> declarations
+    /// stay honored for every rid OS family.
     /// </summary>
     /// <param name="rid">The runtime identifier the archives are produced for.</param>
     /// <returns><see langword="true"/> when tar.xz is producible for the rid.</returns>

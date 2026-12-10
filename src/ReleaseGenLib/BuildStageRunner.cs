@@ -18,11 +18,12 @@ using Models;
 /// Output layout, all under the invocation directory:
 /// <c>release/&lt;rid&gt;/&lt;project-name&gt;/</c> holds one target's publish binaries for that
 /// rid, and <c>release/&lt;project-name&gt;-&lt;rid&gt;.zip|.tar.gz|.tar.xz</c> sits beside the per-rid
-/// folders as that folder's archive. The archive formats are the target's declared
-/// <c>archiveFormats</c> key - one archive per declared format per (target, rid) - and when
-/// the key is absent they resolve per rid class: zip for Windows-class and portable
-/// <c>any-*</c> rids, zip plus tar.gz for Unix-based rids (tar.xz is never a default).
-/// Package-kind-only targets are never archived.
+/// folders as that folder's archive. Each (target, rid) resolves its formats from the
+/// <c>archiveFormats</c> key: the rid's entry when the key is rid-keyed, the declared list
+/// when it is a string or list, or the rid OS family defaults when the key is absent or
+/// omits that rid. Windows-family and portable <c>any-*</c> rids default to zip, and
+/// Unix-based rids default to zip plus tar.gz. The build stage writes one archive per
+/// resolved format per (target, rid). Package-kind-only targets are never archived.
 /// </para>
 ///
 /// <para>
@@ -127,14 +128,20 @@ public sealed class BuildStageRunner : IBuildStageRunner
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // Absent key resolves per rid class: zip alone for Windows-class and portable
-                // any-* rids, zip plus tar.gz for Unix-based rids.
+                // The single format resolver: the rid's map entry takes precedence, then the
+                // flat list, then the rid OS family defaults. The loader leaves a declared rid
+                // absent from the map, so this loop alone creates a default at run time.
                 string[] archiveFormats =
-                    target.ArchiveFormats.Length > 0 ? target.ArchiveFormats : ArchiveFormats.DefaultsFor(rid);
+                    target.ArchiveFormats.PerRid is { } perRid &&
+                    perRid.TryGetValue(rid, out string[]? mappedFormats)
+                        ? mappedFormats
+                        : target.ArchiveFormats.Formats.Length > 0
+                            ? target.ArchiveFormats.Formats
+                            : ArchiveFormats.DefaultsFor(rid);
 
-                // Resolved per (target, rid); with a declared key every rid of a target gets
-                // the same switch set, and the rid-dependent default only ever adds zip or
-                // tar.gz.
+                // The switch basis follows the resolved formats. A rid map may give
+                // different rids different formats, so the single-file switch is decided
+                // per (target, rid).
                 PublishSwitchSet switches = BuildSwitchResolver.Resolve(
                     request.Preset, manifest.Build, SwitchBasisFormat(archiveFormats));
 
@@ -222,8 +229,8 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 }
 
                 // Only executables-kind outputs get archives; package kinds and 'none' never
-                // do. tar.xz on a Windows-class or any-* rid is skipped with one warning per
-                // (target, rid) pair.
+                // do. tar.xz on a Windows-family or portable any-* rid is skipped with one
+                // warning per (target, rid) pair.
                 if (target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase))
                 {
                     foreach (string archiveFormat in archiveFormats)
@@ -238,7 +245,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                         if (isTarXz && !ArchiveFormats.SupportsTarXz(rid))
                         {
                             request.WriteErrorLine?.Invoke(
-                                $"build: target '{target.Project}' with runtime identifier '{rid}' skips archive format '{ArchiveFormats.TarXz}': tar.xz cannot be produced for Windows-class or portable (any-*) runtime identifiers.");
+                                $"build: target '{target.Project}' with runtime identifier '{rid}' skips archive format '{ArchiveFormats.TarXz}': tar.xz cannot be produced for Windows-family or portable (any-*) runtime identifiers.");
                             continue;
                         }
 

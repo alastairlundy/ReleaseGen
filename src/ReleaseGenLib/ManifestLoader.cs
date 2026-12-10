@@ -9,9 +9,9 @@ using Models;
 
 /// <summary>
 /// Loads and validates <c>releasegen.json</c> manifests: strict System.Text.Json parsing,
-/// walk-up discovery with an explicit-path override, and the kind cross-checks against one
-/// expanded MSBuild evaluation (OutputType for <c>executables</c>, PackAsTool for
-/// <c>tool-package</c>).
+/// walk-up discovery with an explicit-path override, archive-format validation for both the
+/// flat and rid-keyed spellings, and the kind cross-checks against one expanded MSBuild
+/// evaluation (OutputType for <c>executables</c>, PackAsTool for <c>tool-package</c>).
 /// </summary>
 public sealed class ManifestLoader : IManifestLoader
 {
@@ -157,16 +157,17 @@ public sealed class ManifestLoader : IManifestLoader
 
     /// <summary>
     /// Validates a parsed manifest: every target names a project and only known artefact kinds,
-    /// every declared archive format is known and appears at most once, a declared tar.xz
-    /// format still leaves a usable format for every declared Windows-class or portable rid, a
-    /// declared executables kind agrees with the evaluated OutputType, and a declared
-    /// tool-package kind agrees with the expanded PackAsTool property. Every declared Stage
-    /// timeout must fall within the cap, and the build section's archive timeout within its
-    /// smaller cap; risky-but-legal Stage values only emit advisory warnings.
+    /// every declared archive format (flat or rid-keyed) is known and appears at most once,
+    /// every rid-keyed map key is an exact declared rid, each rid's declared formats still leave
+    /// a usable archive, a declared executables kind agrees with the evaluated OutputType, and a
+    /// declared tool-package kind agrees with the expanded PackAsTool property. Every declared
+    /// Stage timeout must fall within the cap, and the build section's archive timeout within its
+    /// smaller cap; risky-but-legal Stage values only emit advisory warnings. The build stage
+    /// resolves absent-key defaults, so validation leaves those keys untouched.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <param name="manifestFile">The manifest file, for resolving the targets' relative project paths.</param>
-    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, the tar.xz declaration conflicts with the declared rids, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
+    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -191,28 +192,8 @@ public sealed class ManifestLoader : IManifestLoader
                 }
             }
 
-            List<string> declaredFormats = [];
-
-            foreach (string archiveFormat in target.ArchiveFormats)
-            {
-                if (!ArchiveFormats.IsKnown(archiveFormat))
-                {
-                    throw new ManifestException($"Manifest validation failed: the target '{target.Project}' declares unknown archive format '{archiveFormat}'. Known formats: {string.Join(", ", ArchiveFormats.All)}.");
-                }
-
-                // A repeated entry is a manifest mistake, not information: one entry archives
-                // once, so a duplicate would only double the work. The fail-loudly contract
-                // names it rather than silently deduping (formats are canonical spellings by
-                // the IsKnown check above, so ordinal equality is the whole story).
-                if (declaredFormats.Contains(archiveFormat))
-                {
-                    throw new ManifestException(
-                        $"Manifest validation failed: the target '{target.Project}' declares archive format '{archiveFormat}' more than once; remove the duplicate entry from 'archiveFormats'.");
-                }
-
-                declaredFormats.Add(archiveFormat);
-            }
-
+            ValidateArchiveFormats(target, target.ArchiveFormats.Formats);
+            ValidateArchiveFormatMap(manifest, target);
             ValidateTarXzAgainstWindowsRids(manifest, target);
 
             bool declaresExecutables =
@@ -306,19 +287,118 @@ public sealed class ManifestLoader : IManifestLoader
     }
 
     /// <summary>
-    /// A target declaring tar.xz as its only archive format while the manifest declares
-    /// Windows-class or portable <c>any-*</c> runtime identifiers fails validation: the rids
-    /// never produce tar.xz, so the target would ship no archive there. A target declaring
+    /// Checks one declared format set. Every value must be known and appear at most once.
+    /// The flat list is checked once per target, a rid-keyed list once per map entry, and
+    /// every error names the rid alongside the target. The known check fixes each accepted
+    /// format to one spelling, so ordinal comparison catches duplicates. A rid entry with
+    /// no formats fails validation. The error names 'none' as the way to archive nothing
+    /// for that rid.
+    /// </summary>
+    /// <param name="target">The target whose declared formats are checked.</param>
+    /// <param name="formats">The flat format list, or one rid's format list.</param>
+    /// <param name="rid">The rid owning a map entry, or null for the flat list.</param>
+    /// <exception cref="ManifestException">A format is unknown or duplicated, or a rid entry is empty.</exception>
+    private static void ValidateArchiveFormats(ManifestTarget target, string[] formats, string? rid = null)
+    {
+        string subject = rid is null
+            ? $"the target '{target.Project}'"
+            : $"the target '{target.Project}' for the runtime identifier '{rid}'";
+
+        if (rid is not null && formats.Length == 0)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: {subject} declares an empty 'archiveFormats' entry; declare at least one format for '{rid}', use '{ArchiveFormats.None}' to archive nothing for '{rid}', or remove the '{rid}' entry to use the rid OS family defaults.");
+        }
+
+        List<string> declaredFormats = [];
+
+        foreach (string archiveFormat in formats)
+        {
+            if (!ArchiveFormats.IsKnown(archiveFormat))
+            {
+                throw new ManifestException($"Manifest validation failed: {subject} declares unknown archive format '{archiveFormat}'. Known formats: {string.Join(", ", ArchiveFormats.All)}.");
+            }
+
+            // One entry archives once, so a duplicate only repeats work. Report it by
+            // name instead of deduping silently. IsKnown already fixes each format to
+            // one spelling, so ordinal comparison catches every duplicate.
+            if (declaredFormats.Contains(archiveFormat))
+            {
+                throw new ManifestException(
+                    $"Manifest validation failed: {subject} declares archive format '{archiveFormat}' more than once; remove the duplicate entry from 'archiveFormats'.");
+            }
+
+            declaredFormats.Add(archiveFormat);
+        }
+    }
+
+    /// <summary>
+    /// Validates the rid-keyed <c>archiveFormats</c> spelling. Each map key must be an exact
+    /// rid spelled in <c>build.runtimeIdentifiers</c>, with no glob or prefix shortcuts.
+    /// Each entry's values pass the same unknown and duplicate checks as the flat list.
+    /// The loader leaves a rid listed in the build section but absent from the map alone;
+    /// the build stage applies <see cref="ArchiveFormats.DefaultsFor"/> at run time.
+    /// </summary>
+    /// <param name="manifest">The parsed manifest, holding the declared runtime identifiers.</param>
+    /// <param name="target">The target whose rid map is checked.</param>
+    /// <exception cref="ManifestException">A key names an undeclared rid, a value is unknown, duplicated, or empty, or a rid's only format cannot be produced.</exception>
+    private static void ValidateArchiveFormatMap(Manifest manifest, ManifestTarget target)
+    {
+        if (target.ArchiveFormats.PerRid is not IReadOnlyDictionary<string, string[]> perRid)
+        {
+            return;
+        }
+
+        foreach ((string rid, string[] formats) in perRid)
+        {
+            if (!manifest.Build.RuntimeIdentifiers.Contains(rid, StringComparer.Ordinal))
+            {
+                throw new ManifestException(
+                    $"Manifest validation failed: the target '{target.Project}' declares a rid-keyed 'archiveFormats' entry for '{rid}', but '{rid}' is not a runtime identifier declared in build.runtimeIdentifiers ({string.Join(", ", manifest.Build.RuntimeIdentifiers)}). Fix: use an exact declared rid as the key, or add '{rid}' to build.runtimeIdentifiers.");
+            }
+
+            ValidateArchiveFormats(target, formats, rid);
+            ValidateTarXzForRid(target, rid, formats);
+        }
+    }
+
+    /// <summary>
+    /// Checks one rid's declared formats for the tar.xz conflict. A rid that cannot produce
+    /// tar.xz and declares it as its only format would ship no archive. Another format
+    /// alongside tar.xz keeps the rid producible; the build stage then skips tar.xz for that
+    /// rid with one warning.
+    /// </summary>
+    /// <param name="target">The target whose map entry is checked.</param>
+    /// <param name="rid">The rid owning the declared formats.</param>
+    /// <param name="formats">The formats declared for that rid.</param>
+    /// <exception cref="ManifestException">tar.xz is the rid's only declared format and cannot be produced.</exception>
+    private static void ValidateTarXzForRid(ManifestTarget target, string rid, string[] formats)
+    {
+        if (formats.Length != 1 ||
+            !string.Equals(formats[0], ArchiveFormats.TarXz, StringComparison.Ordinal) ||
+            ArchiveFormats.SupportsTarXz(rid))
+        {
+            return;
+        }
+
+        throw new ManifestException(
+            $"Manifest validation failed: the target '{target.Project}' declares 'tar.xz' as its only archive format for the runtime identifier '{rid}', but tar.xz cannot be produced for that rid, so it would produce no archive. Fix: declare another archive format (for example '{ArchiveFormats.Zip}') for '{rid}' in 'archiveFormats', or remove '{rid}' from build.runtimeIdentifiers.");
+    }
+
+    /// <summary>
+    /// A target declaring tar.xz as its only flat archive format while the manifest declares
+    /// Windows-family or portable <c>any-*</c> runtime identifiers fails validation: those
+    /// rids never produce tar.xz, so the target would ship no archive there. A target declaring
     /// another format alongside tar.xz validates instead: the build stage skips tar.xz, with
-    /// one warning per unsupported rid.
+    /// one warning per unsupported rid. The rid-keyed spelling makes the same check per rid.
     /// </summary>
     /// <param name="manifest">The parsed manifest, holding the declared runtime identifiers.</param>
     /// <param name="target">The target whose declared formats are checked.</param>
-    /// <exception cref="ManifestException">tar.xz is the target's only declared format against an unsupported rid.</exception>
+    /// <exception cref="ManifestException">tar.xz is the target's only declared flat format against an unsupported rid.</exception>
     private static void ValidateTarXzAgainstWindowsRids(Manifest manifest, ManifestTarget target)
     {
-        if (!target.ArchiveFormats.Contains(ArchiveFormats.TarXz, StringComparer.Ordinal) ||
-            !target.ArchiveFormats.All(format => string.Equals(format, ArchiveFormats.TarXz, StringComparison.Ordinal)))
+        if (!target.ArchiveFormats.Formats.Contains(ArchiveFormats.TarXz, StringComparer.Ordinal) ||
+            !target.ArchiveFormats.Formats.All(format => string.Equals(format, ArchiveFormats.TarXz, StringComparison.Ordinal)))
         {
             // Absent keys never resolve to tar.xz, and any second declared format still
             // archives every rid, so no conflict can arise.

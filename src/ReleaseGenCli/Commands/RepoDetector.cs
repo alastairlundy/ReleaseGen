@@ -122,7 +122,7 @@ internal sealed class RepoDetector
                 Kinds = evaluation.PackAsToolIsTrue
                     ? [ArtifactKinds.Executables, ArtifactKinds.ToolPackage]
                     : [ArtifactKinds.Executables],
-                ArchiveFormats = [ArchiveFormats.Zip, ArchiveFormats.TarGz],
+                ArchiveFormats = new ArchiveFormatsSpec([ArchiveFormats.Zip, ArchiveFormats.TarGz]),
             });
             return;
         }

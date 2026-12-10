@@ -18,11 +18,15 @@ The rule that publishing blocks when the manifest carries a test section and tha
 
 ## Build preset
 
-A named set of build settings (aot, trimming, ready-to-run, self-contained, and the single-file rules) applied to a rid's publish when the manifest or the user selects it.
+A named set of build settings (aot, trimming, ready-to-run, self-contained, and the single-file rules) applied to a RID's publish when the manifest or the user selects it.
 
-## Rid subset
+## RID subset
 
-A per-invocation comma-separated narrowing of the manifest's runtimeIdentifiers, chosen with build's --rids flag. It can only leave out rids, never add one, and the manifest's spelling wins for output paths.
+A per-invocation comma-separated narrowing of the manifest's runtimeIdentifiers, chosen with build's --rids flag. It can only leave out RIDs, never add one, and the manifest's spelling wins for output paths.
+
+## RID OS family
+
+The operating-system grouping a runtime identifier belongs to: Windows-family (`win-*`), portable `any-*`, or Unix-based (every other RID). Archive defaults follow this grouping: zip alone for Windows-family and portable `any-*` RIDs, and zip and tar.gz for Unix-based RIDs. Single-file defaults follow the host OS in `BuildSwitchResolver`; on a Windows host they also require the resolved archive format to be zip.
 
 ## Target
 

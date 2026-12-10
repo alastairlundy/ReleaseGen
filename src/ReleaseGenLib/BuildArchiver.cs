@@ -9,8 +9,8 @@ using CliInvoke.Core.Exceptions;
 using Models;
 
 /// <summary>
-/// Creates the per-(target, rid) release archives: zip and tar.gz by default per the rid class
-/// via System.IO.Compression.ZipFile and System.Formats.Tar plus GZipStream, tar.xz as an
+/// Creates the per-(target, rid) release archives: zip and tar.gz by default per the rid OS
+/// family via System.IO.Compression.ZipFile and System.Formats.Tar plus GZipStream, tar.xz as an
 /// explicit opt-in whose compression is the system <c>xz</c> binary rather than a managed
 /// stream, and none to leave the per-rid folder unarchived. Archives are written beside
 /// the per-rid folder under the local output root and are never uploaded. The tar and gzip
@@ -121,7 +121,7 @@ public class BuildArchiver : IBuildArchiver
     /// naming the bad value and the allowed set. Every other known format - zip, tar.gz, and
     /// tar.xz, which the system <c>xz</c> binary writes - produces an archive; only
     /// <see cref="ArchiveFormats.None"/> writes nothing. The build stage already skips tar.xz
-    /// per Windows-class and any-* rid, so only a Unix-based rid reaches that branch.
+    /// per Windows-family and portable any-* rid, so only a Unix-based rid reaches that branch.
     /// </summary>
     /// <param name="format">One of <see cref="ArchiveFormats.All"/>.</param>
     /// <param name="archiveFile">The archive file the error message names.</param>

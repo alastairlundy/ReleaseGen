@@ -160,7 +160,7 @@ public class InitCommandTests
         StubProjectInfoProvider provider = new(new Dictionary<string, ProjectEvaluation>
         {
             // An executable that is also a dotnet tool: both kinds, plus the explicit archive
-            // list that makes the rid-class default visible in the file.
+            // list that makes the rid OS family default visible in the file.
             ["App.csproj"] = new("Exe", "true", string.Empty),
 
             // The naming convention wins over the executable OutputType, and the project is
@@ -188,13 +188,13 @@ public class InitCommandTests
                 .Single(target => target.Project == "src/App/App.csproj");
             await Assert.That(executable.Kinds)
                 .IsEquivalentTo([ArtifactKinds.Executables, ArtifactKinds.ToolPackage]);
-            await Assert.That(executable.ArchiveFormats)
+            await Assert.That(executable.ArchiveFormats.Formats)
                 .IsEquivalentTo([ArchiveFormats.Zip, ArchiveFormats.TarGz]);
 
             ManifestTarget library = manifest.Targets
                 .Single(target => target.Project == "src/Lib/Lib.csproj");
             await Assert.That(library.Kinds).IsEquivalentTo([ArtifactKinds.LibPackage]);
-            await Assert.That(library.ArchiveFormats).Count().IsEqualTo(0);
+            await Assert.That(library.ArchiveFormats.Formats).Count().IsEqualTo(0);
 
             await Assert.That(manifest.Test).IsNotNull();
             await Assert.That(manifest.Test.Projects)
@@ -315,7 +315,10 @@ public class InitCommandTests
             await Assert.That(console).Contains("releasegen run");
             await Assert.That(console).Contains("--dry-run");
             await Assert.That(console).Contains("single-file");
-            await Assert.That(console).Contains("archiveFormats");
+            await Assert.That(console).Contains(
+                "absent 'archiveFormats' key resolves per rid OS family");
+            await Assert.That(console).Contains("Windows-family and any-* rids");
+            await Assert.That(console).Contains("'tar.xz' is opt-in");
         });
     }
 

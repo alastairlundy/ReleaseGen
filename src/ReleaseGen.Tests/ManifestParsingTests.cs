@@ -93,7 +93,7 @@ public class ManifestParsingTests
         await Assert.That(manifest.Targets.Count).IsEqualTo(1);
         await Assert.That(manifest.Targets[0].Project).IsEqualTo("src/App/App.csproj");
         await Assert.That(manifest.Targets[0].Kinds[0]).IsEqualTo(ArtifactKinds.Executables);
-        await Assert.That(manifest.Targets[0].ArchiveFormats).IsEquivalentTo([ArchiveFormats.TarGz]);
+        await Assert.That(manifest.Targets[0].ArchiveFormats.Formats).IsEquivalentTo([ArchiveFormats.TarGz]);
         await Assert.That(manifest.Build.Preset).IsEqualTo(BuildPreset.ReadyToRun);
         await Assert.That(string.Join(", ", manifest.Build.RuntimeIdentifiers))
             .IsEqualTo("linux-x64, win-x64");
@@ -240,8 +240,9 @@ public class ManifestParsingTests
         Manifest manifest = _loader.Parse(
             """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": "tar.gz" } ] }""");
 
-        // Both spellings normalize to one list at parse time.
-        await Assert.That(manifest.Targets[0].ArchiveFormats).IsEquivalentTo([ArchiveFormats.TarGz]);
+        // Both spellings normalize to one flat list at parse time, with no per-rid map.
+        await Assert.That(manifest.Targets[0].ArchiveFormats.Formats).IsEquivalentTo([ArchiveFormats.TarGz]);
+        await Assert.That(manifest.Targets[0].ArchiveFormats.PerRid).IsNull();
     }
 
     [Test]
@@ -250,8 +251,99 @@ public class ManifestParsingTests
         Manifest manifest = _loader.Parse(
             """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": ["zip", "tar.gz"] } ] }""");
 
-        await Assert.That(manifest.Targets[0].ArchiveFormats)
+        await Assert.That(manifest.Targets[0].ArchiveFormats.Formats)
             .IsEquivalentTo([ArchiveFormats.Zip, ArchiveFormats.TarGz]);
+        await Assert.That(manifest.Targets[0].ArchiveFormats.PerRid).IsNull();
+    }
+
+    [Test]
+    public async Task Archive_formats_accept_the_rid_keyed_object_spelling()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "zip", "linux-x64": ["zip", "tar.gz"], "osx-arm64": "tar.xz" } } ] }""");
+
+        // The object spelling fills only PerRid; each map value takes the string-or-list rule.
+        await Assert.That(manifest.Targets[0].ArchiveFormats.Formats.Count).IsEqualTo(0);
+
+        IReadOnlyDictionary<string, string[]> perRid = manifest.Targets[0].ArchiveFormats.PerRid!;
+        await Assert.That(perRid).IsNotNull();
+        await Assert.That(perRid["win-x64"]).IsEquivalentTo([ArchiveFormats.Zip]);
+        await Assert.That(perRid["linux-x64"]).IsEquivalentTo([ArchiveFormats.Zip, ArchiveFormats.TarGz]);
+        await Assert.That(perRid["osx-arm64"]).IsEquivalentTo([ArchiveFormats.TarXz]);
+    }
+
+    [Test]
+    public async Task An_absent_archive_formats_key_yields_an_empty_spec()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"] } ] }""");
+
+        await Assert.That(manifest.Targets[0].ArchiveFormats.Formats.Count).IsEqualTo(0);
+        await Assert.That(manifest.Targets[0].ArchiveFormats.PerRid).IsNull();
+    }
+
+    [Test]
+    public async Task A_mixed_archive_formats_token_fails_parse_naming_the_key()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": ["zip", { "linux-x64": "tar.gz" }] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("archiveFormats");
+    }
+
+    [Test]
+    public async Task An_object_archive_formats_token_with_an_invalid_value_fails_parse_naming_the_key()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "linux-x64": 7 } } ] }"""));
+
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("archiveFormats");
+    }
+
+    [Test]
+    public async Task An_explicit_null_archive_formats_token_stays_malformed()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": null } ] }"""));
+
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("archiveFormats");
+    }
+
+    [Test]
+    public async Task A_duplicate_rid_key_in_the_archive_formats_map_fails_parse_naming_the_key_and_the_rid()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "zip", "win-x64": "tar.gz" } } ] }"""));
+
+        // The first entry for a rid must not disappear without an error.
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("archiveFormats");
+        await Assert.That(exception.Message).Contains("'win-x64'");
+        await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task An_empty_flat_list_and_an_empty_object_validate_like_an_absent_key()
+    {
+        Manifest flatEmpty = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": [] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+        Manifest objectEmpty = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { } } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        _loader.Validate(flatEmpty, ManifestFileAtTemp());
+        _loader.Validate(objectEmpty, ManifestFileAtTemp());
+
+        // Both empty shapes leave resolution to the run time defaults.
+        await Assert.That(flatEmpty.Targets[0].ArchiveFormats.Formats.Length).IsEqualTo(0);
+        await Assert.That(flatEmpty.Targets[0].ArchiveFormats.PerRid).IsNull();
+        await Assert.That(objectEmpty.Targets[0].ArchiveFormats.PerRid!.Count).IsEqualTo(0);
     }
 
     [Test]
@@ -352,7 +444,157 @@ public class ManifestParsingTests
         // Absent keys resolve to the rid-class default sets, never to tar.xz.
         _loader.Validate(manifest, ManifestFileAtTemp());
 
-        await Assert.That(manifest.Targets[0].ArchiveFormats.Length).IsEqualTo(0);
+        await Assert.That(manifest.Targets[0].ArchiveFormats.Formats.Length).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task An_unlisted_rid_key_in_the_archive_formats_map_fails_validation()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-arm64": "zip" } } ], "build": { "runtimeIdentifiers": ["linux-x64", "win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'archiveFormats'");
+        await Assert.That(exception.Message).Contains("'win-arm64'");
+        await Assert.That(exception.Message).Contains("build.runtimeIdentifiers");
+        await Assert.That(exception.Message).Contains("Fix:");
+    }
+
+    [Test]
+    public async Task A_glob_rid_key_in_the_archive_formats_map_fails_validation()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-*": "zip" } } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // Map keys are exact rids, so a pattern never stands in for the declared rids.
+        await Assert.That(exception.Message).Contains("'win-*'");
+        await Assert.That(exception.Message).Contains("win-x64");
+    }
+
+    [Test]
+    public async Task Tar_xz_alone_in_the_rid_map_fails_for_a_windows_rid_naming_the_rid_and_the_fix()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "tar.xz", "linux-x64": "tar.xz" } } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // Each rid gets its own check. Windows cannot produce tar.xz; Unix can, so it stays
+        // out of the conflict and does not appear in the error text.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("win-x64");
+        await Assert.That(exception.Message.Contains("linux-x64", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(exception.Message).Contains("Fix:");
+        await Assert.That(exception.Message).Contains("'zip'");
+    }
+
+    [Test]
+    public async Task Tar_xz_alone_in_the_rid_map_fails_for_a_portable_any_rid()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "any-x64": "tar.xz" } } ], "build": { "runtimeIdentifiers": ["any-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("any-x64");
+        await Assert.That(exception.Message).Contains("tar.xz");
+    }
+
+    [Test]
+    public async Task Tar_xz_alone_in_the_rid_map_validates_for_unix_rids()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "linux-x64": "tar.xz", "osx-arm64": "tar.xz" } } ], "build": { "runtimeIdentifiers": ["linux-x64", "osx-arm64"] } }""");
+
+        _loader.Validate(manifest, ManifestFileAtTemp());
+
+        IReadOnlyDictionary<string, string[]> perRid = manifest.Targets[0].ArchiveFormats.PerRid!;
+        await Assert.That(perRid["linux-x64"]).IsEquivalentTo([ArchiveFormats.TarXz]);
+        await Assert.That(perRid["osx-arm64"]).IsEquivalentTo([ArchiveFormats.TarXz]);
+    }
+
+    [Test]
+    public async Task Zip_alongside_tar_xz_in_the_rid_map_validates_for_a_windows_rid()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": ["tar.xz", "zip"] } } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        _loader.Validate(manifest, ManifestFileAtTemp());
+
+        await Assert.That(manifest.Targets[0].ArchiveFormats.PerRid!["win-x64"])
+            .IsEquivalentTo([ArchiveFormats.TarXz, ArchiveFormats.Zip]);
+    }
+
+    [Test]
+    public async Task An_unknown_format_in_the_rid_map_fails_validation_naming_the_rid_and_known_set()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "linux-x64": ["zip", "rar"] } } ], "build": { "runtimeIdentifiers": ["linux-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("linux-x64");
+        await Assert.That(exception.Message).Contains("'rar'");
+        await Assert.That(exception.Message).Contains("zip, tar.gz, tar.xz, none");
+    }
+
+    [Test]
+    public async Task A_duplicated_format_in_the_rid_map_fails_validation_naming_the_rid()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": ["zip", "tar.gz", "zip"] } } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("win-x64");
+        await Assert.That(exception.Message).Contains("'zip' more than once");
+        await Assert.That(exception.Message.Contains("'tar.gz' more than once", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
+    public async Task An_empty_list_for_one_rid_in_the_archive_formats_map_fails_validation_naming_the_fix()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": [] } } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // The error names 'none' as the way to archive nothing for that rid. It also
+        // names removing the entry, which keeps the defaults for that rid.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'win-x64'");
+        await Assert.That(exception.Message).Contains("empty");
+        await Assert.That(exception.Message).Contains("'none'");
+        await Assert.That(exception.Message).Contains("remove the 'win-x64' entry");
+    }
+
+    [Test]
+    public async Task A_partial_rid_map_validates_without_resolving_defaults_into_the_model()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveFormats": { "linux-x64": ["zip", "tar.gz"] } } ], "build": { "runtimeIdentifiers": ["linux-x64", "win-x64", "any-x64"] } }""");
+
+        _loader.Validate(manifest, ManifestFileAtTemp());
+
+        // Declared rids missing from the map stay absent in the model. The build stage
+        // applies DefaultsFor for them at run time.
+        await Assert.That(manifest.Targets[0].ArchiveFormats.Formats.Length).IsEqualTo(0);
+        await Assert.That(manifest.Targets[0].ArchiveFormats.PerRid!.Count).IsEqualTo(1);
+        await Assert.That(manifest.Targets[0].ArchiveFormats.PerRid!.ContainsKey("win-x64")).IsFalse();
+        await Assert.That(manifest.Targets[0].ArchiveFormats.PerRid!.ContainsKey("any-x64")).IsFalse();
     }
 
     [Test]
