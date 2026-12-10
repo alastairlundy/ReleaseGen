@@ -34,6 +34,7 @@ multiple artifact kinds.
 | `kinds` | string[] | Yes | The artifact kinds this target declares. Only declared kinds are produced. |
 | `archiveFormats` | string, string[], or object | No (default resolves per rid OS family) | The archive formats for this target's executables-kind outputs: `zip`, `tar.gz`, `tar.xz`, or `none`. Accepts a single string, a list, or an object keyed by rid; each declared format produces one archive per (target, rid), and a format may appear at most once per target or rid. A duplicate format fails validation, and a duplicate rid key fails parse. Archiving is opt-out, not opt-in. Package kinds are never archived. |
 | `archiveName` | string | No (default `{project}-{rid}`) | The archive stem template for this target's executables-kind outputs. Known tokens: `{project}` and `{rid}`. The extension comes from the resolved `archiveFormats` value, never from the template. One template applies to every (rid, format) pair of the target. |
+| `extraFiles` | object[] | No (default `[]`) | Files added to this target's executables-kind archives. Each object has `source`, a path relative to the Manifest's directory, and an optional `destination`, an archive-root-relative path defaulting to the source file name. Package-kind targets ignore this key. |
 
 `archiveFormats` accepts three JSON spellings:
 
@@ -59,6 +60,21 @@ Every declared format must be known. An unknown value fails validation naming th
 A rid declared in `build.runtimeIdentifiers` but absent from a rid map falls back to the absent-key defaults below. The map is an override, not an exhaustive list, so a missing key never fails the parse. Two empty shapes also resolve to those defaults. A flat empty list (`"archiveFormats": []`) applies the defaults to every rid, as an absent key does. An empty object (`"archiveFormats": {}`) applies the defaults to every rid. An empty list inside the object is different. It names one rid and declares no formats for it, so validation rejects it. Use `none` for that rid to archive nothing, or omit the rid to keep the defaults. The key was named `archive` (single string only) in earlier releases. That name is a breaking rename and now fails strict parse like any unknown field.
 
 `archiveName` names the archive stem, without the extension. `{project}` becomes the target project's file name without its extension, and `{rid}` becomes each runtime identifier. For example, `{rid}-{project}-release` with project `MyCli` and rid `linux-x64` writes `linux-x64-MyCli-release.zip`, or `.tar.gz` when that format produces the archive. An absent key keeps `{project}-{rid}`, so existing archive names do not change. Only `{project}` and `{rid}` are known. An unknown token fails validation naming the `archiveName` key and the token. When the Manifest declares more than one runtime identifier, a template without `{rid}` fails validation naming the target, the key, and the fix, because those rids would collide on one archive path. A single-rid target may omit `{rid}`. Stale cleanup uses the resolved stem, so a renamed archive is replaced on the next run. Default-named archives keep the same behavior.
+
+### `extraFiles`
+
+`extraFiles` adds files to every archive of an executables-kind target. Each entry declares `source`, a path relative to the Manifest's directory, and may declare `destination`, an archive-root-relative path that defaults to the source file name:
+
+```json
+"extraFiles": [
+  { "source": "docs/LICENSE.txt", "destination": "LICENSE.txt" },
+  { "source": "config/app.json" }
+]
+```
+
+The second entry lands at `app.json` in the archive root. A destination uses forward slashes and stays relative: no rooted path, no `.` or `..` segments, and no trailing slash. Two entries on one target cannot claim the same destination, including destinations defaulted from the source file name. An empty `source` or an invalid or repeated destination fails parse naming the target, the `extraFiles` key, and the offending value.
+
+The build stage checks each source both in a real run and in a dry run. A missing source fails naming the target, the rid, the source path, and the fix. A destination that matches a publish-output file, or another extra file's destination, fails with the same error shape. Extra files go into the archives only. The per-rid folder at `release/<rid>/<project-name>/` keeps publish output alone, so the [stage handoff contract](stage-handoff.md) stays unchanged. Package-kind targets ignore `extraFiles`.
 
 ### Absent-key defaults
 

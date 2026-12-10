@@ -145,14 +145,102 @@ public sealed class ManifestLoader : IManifestLoader
     {
         try
         {
-            return JsonSerializer.Deserialize(json, Contexts.ManifestJsonContext.Default.Manifest)
-                   ?? throw new ManifestException("Manifest parse failed: the manifest is empty.");
+            Manifest manifest = JsonSerializer.Deserialize(json, Contexts.ManifestJsonContext.Default.Manifest)
+                                ?? throw new ManifestException("Manifest parse failed: the manifest is empty.");
+
+            ValidateExtraFiles(manifest);
+            return manifest;
         }
         catch (JsonException ex)
         {
             // The STJ message names the offending property for unmapped members.
             throw new ManifestException($"Manifest parse failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Checks each target's extra-file shape at parse time. A source must name a file. A
+    /// destination must be a relative path in normalized form, using forward slashes and no
+    /// dot or parent segments. One target may not claim the same destination twice, whether
+    /// the entry declares it or defaults it to the source file name.
+    /// </summary>
+    /// <param name="manifest">The parsed manifest.</param>
+    /// <exception cref="ManifestException">An extra file has an empty source, an invalid destination, or a duplicate destination.</exception>
+    private static void ValidateExtraFiles(Manifest manifest)
+    {
+        foreach (ManifestTarget target in manifest.Targets)
+        {
+            if (target.ExtraFiles is null)
+            {
+                throw new ManifestException(
+                    $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' as null; provide an array of file entries.");
+            }
+
+            HashSet<string> destinations = new(StringComparer.Ordinal);
+
+            foreach (ExtraFile extra in target.ExtraFiles)
+            {
+                if (string.IsNullOrWhiteSpace(extra.Source))
+                {
+                    throw new ManifestException(
+                        $"Manifest parse failed: the target '{target.Project}' declares an 'extraFiles' entry with an empty 'source'. Fix: name a file relative to the manifest's directory.");
+                }
+
+                string destination = extra.Destination ?? SourceFileName(extra.Source);
+
+                if (!IsNormalizedArchivePath(destination))
+                {
+                    throw new ManifestException(
+                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}', which is not a normalized archive-relative path. Fix: use a relative path with forward slashes and no '.' or '..' segments.");
+                }
+
+                if (!destinations.Add(destination))
+                {
+                    throw new ManifestException(
+                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}' more than once. Fix: give each extra file a distinct destination.");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Takes the file name from a source path with either slash form, so an omitted destination
+    /// resolves the same way on every host OS.
+    /// </summary>
+    /// <param name="source">The declared source path.</param>
+    /// <returns>The last non-empty path segment.</returns>
+    private static string SourceFileName(string source) =>
+        source.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)[^1];
+
+    /// <summary>
+    /// Reports whether a destination is already a normalized archive path: relative, using
+    /// forward slashes, with no empty segment, dot segment, parent segment, or drive prefix.
+    /// Checking each segment rejects shortcuts such as './file.txt'.
+    /// </summary>
+    /// <param name="destination">The declared or defaulted destination.</param>
+    /// <returns><see langword="true"/> when the destination can be an archive entry name.</returns>
+    private static bool IsNormalizedArchivePath(string destination)
+    {
+        if (string.IsNullOrWhiteSpace(destination) ||
+            destination[0] == '/' ||
+            destination[^1] == '/' ||
+            destination.Contains('\\') ||
+            (destination.Length >= 2 && destination[1] == ':'))
+        {
+            return false;
+        }
+
+        foreach (string segment in destination.Split('/'))
+        {
+            if (segment.Length == 0 ||
+                string.Equals(segment, ".", StringComparison.Ordinal) ||
+                string.Equals(segment, "..", StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

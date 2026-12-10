@@ -16,9 +16,11 @@ using ReleaseGenLib.Models;
 /// options, an absent key resolves per rid OS family (zip on Windows-family and any-* rids,
 /// zip plus tar.gz on Unix-based rids), a rid-keyed map chooses formats per rid, tar.xz skips
 /// Windows-family and any-* rids with one warning each, package kinds never archive, archives
-/// replace any stale file, and an unknown format fails naming the known set. Output stays
-/// local under <c>release/</c>. The command-level tests drive the build stage through the
-/// test's own DI container; the pure archive tests need neither injected service.
+/// replace any stale file, and an unknown format fails naming the known set. Declared extra
+/// files join each (target, rid) archive at their destinations while the per-rid publish folder
+/// stays publish-output-only. Output stays local under <c>release/</c>. The command-level tests
+/// drive the build stage through the test's own DI container; the pure archive tests need neither
+/// injected service.
 /// </summary>
 [ReleaseGenDi]
 public class ArchiveTests
@@ -664,6 +666,170 @@ public class ArchiveTests
             string releaseRoot = Path.Combine(workspace.Root, "release");
             await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsTrue();
             await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.tar.gz"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task Extra_files_are_zipped_at_their_destinations_and_stay_out_of_the_publish_folder()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteFile("config/app.json", "{ }");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "docs/LICENSE.txt" }, { "source": "config/app.json" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            await using ZipArchive zip = await ZipFile.OpenReadAsync(
+                Path.Combine(workspace.Root, "release", "Alpha-win-x64.zip"));
+
+            // The declared destination keeps its folder; an omitted destination uses the file name.
+            await Assert.That(zip.Entries.Select(static entry => entry.FullName))
+                .IsEquivalentTo(["publish-output.txt", "docs/LICENSE.txt", "app.json"]);
+
+            await using Stream licenseStream = zip.GetEntry("docs/LICENSE.txt")!.Open();
+            using StreamReader licenseReader = new(licenseStream);
+            await Assert.That(await licenseReader.ReadToEndAsync()).IsEqualTo("license text");
+
+            // The publish folder handed to later stages carries publish output alone.
+            string publishFolder = Path.Combine(workspace.Root, "release", "win-x64", "Alpha");
+            await Assert.That(Directory.GetFiles(publishFolder, "*", SearchOption.AllDirectories)
+                    .Select(static file => Path.GetFileName(file)))
+                .IsEquivalentTo(["publish-output.txt"]);
+        });
+    }
+
+    [Test]
+    public async Task Extra_files_are_written_into_a_tar_gz_archive()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "tar.gz", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "docs/LICENSE.txt" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            await using FileStream stream = File.OpenRead(
+                Path.Combine(workspace.Root, "release", "Alpha-linux-x64.tar.gz"));
+            await using GZipStream gzip = new(stream, CompressionMode.Decompress);
+            await using TarReader reader = new(gzip);
+
+            List<string> entries = [];
+
+            while (await reader.GetNextEntryAsync() is { } entry)
+            {
+                entries.Add(entry.Name);
+            }
+
+            await Assert.That(entries).IsEquivalentTo(["publish-output.txt", "docs/LICENSE.txt"]);
+        });
+    }
+
+    [Test]
+    public async Task A_missing_extra_file_source_fails_naming_the_target_rid_path_and_fix()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/missing.txt", "destination": "missing.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("src/Alpha/Alpha.csproj");
+            await Assert.That(console).Contains("win-x64");
+            await Assert.That(console).Contains("docs/missing.txt");
+            await Assert.That(console).Contains("does not exist");
+            await Assert.That(console).Contains("Fix:");
+        });
+    }
+
+    [Test]
+    public async Task A_dry_run_surfaces_a_missing_extra_file_source_without_writing_anything()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/missing.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build", "--dry-run");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("src/Alpha/Alpha.csproj");
+            await Assert.That(console).Contains("win-x64");
+            await Assert.That(console).Contains("docs/missing.txt");
+            await Assert.That(console).Contains("Fix:");
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(0);
+            await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_colliding_with_publish_output_fails_naming_the_path_and_fix()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "publish-output.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("src/Alpha/Alpha.csproj");
+            await Assert.That(console).Contains("win-x64");
+            await Assert.That(console).Contains("publish-output.txt");
+            await Assert.That(console).Contains("collides");
+            await Assert.That(console).Contains("Fix:");
+        });
+    }
+
+    [Test]
+    public async Task Package_kind_targets_ignore_extra_files()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["lib-package"], "extraFiles": [ { "source": "docs/missing.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            // A package kind never archives, so its extras are never checked or staged.
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(Directory.GetFiles(Path.Combine(workspace.Root, "release"), "*.zip"))
+                .Count().IsEqualTo(0);
         });
     }
 

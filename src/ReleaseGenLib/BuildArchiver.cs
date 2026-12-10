@@ -9,13 +9,13 @@ using CliInvoke.Core.Exceptions;
 using Models;
 
 /// <summary>
-/// Creates the per-(target, rid) release archives: zip and tar.gz by default per the rid OS
-/// family via System.IO.Compression.ZipFile and System.Formats.Tar plus GZipStream, tar.xz as an
-/// explicit opt-in whose compression is the system <c>xz</c> binary rather than a managed
-/// stream, and none to leave the per-rid folder unarchived. The caller supplies each concrete
-/// archive path under the local output root. This type holds no naming logic. Archives are never
-/// uploaded. The tar and gzip APIs are in-box for net10.0, so no package is added; tar.xz adds
-/// no package either, only a dependency on the machine's toolchain.
+/// Creates the per-(target, rid) release archives from an explicit entry list, or from the
+/// source folder's file tree when the caller supplies no list. Zip and tar.gz are the defaults
+/// per the rid OS family, tar.xz is an explicit opt-in whose compression is the system <c>xz</c>
+/// binary rather than a managed stream, and none leaves the per-rid folder unarchived. The caller
+/// supplies each concrete archive path under the local output root. This type holds no naming
+/// logic. Archives are never uploaded. The tar and gzip APIs are in-box for net10.0, so no
+/// package is added; tar.xz adds no package either, only a dependency on the machine's toolchain.
 /// </summary>
 public class BuildArchiver : IBuildArchiver
 {
@@ -51,15 +51,17 @@ public class BuildArchiver : IBuildArchiver
     }
 
     /// <summary>
-    /// Archives <paramref name="sourceDirectory"/>'s contents into <paramref name="archiveFile"/>
-    /// in the given format. The archive format <see cref="ArchiveFormats.None"/> writes nothing.
-    /// An existing archive file is replaced.
+    /// Archives an explicit entry list, or <paramref name="sourceDirectory"/>'s file tree when
+    /// no list is given, into <paramref name="archiveFile"/> in the given format. The archive
+    /// format <see cref="ArchiveFormats.None"/> writes nothing. An existing archive file is
+    /// replaced.
     /// </summary>
     /// <param name="sourceDirectory">The per-rid output folder to archive (its project-name folder under the rid folder).</param>
     /// <param name="archiveFile">The concrete archive file to write, named by the caller.</param>
     /// <param name="format">One of <see cref="ArchiveFormats.All"/>.</param>
     /// <param name="cancellationToken"></param>
     /// <param name="exitConfiguration">The bound for the <c>xz</c> child; null uses the 600-second default.</param>
+    /// <param name="entries">The archive entries to write, each pairing a source file with its archive-root-relative name. Null uses every file under <paramref name="sourceDirectory"/> with a name relative to that folder.</param>
     /// <exception cref="BuildStageException">The directory to archive does not exist, the tar.xz step timed out, or it failed - most often the environment-not-tooled error naming a missing <c>xz</c> binary.</exception>
     /// <exception cref="ManifestException"><paramref name="format"/> is not a known archive format.</exception>
     public async Task CreateArchiveAsync(
@@ -67,7 +69,8 @@ public class BuildArchiver : IBuildArchiver
         FileInfo archiveFile,
         string format,
         CancellationToken cancellationToken,
-        ProcessExitConfiguration? exitConfiguration = null)
+        ProcessExitConfiguration? exitConfiguration = null,
+        IReadOnlyList<(string SourcePath, string EntryName)>? entries = null)
     {
         ArgumentNullException.ThrowIfNull(sourceDirectory);
         ArgumentNullException.ThrowIfNull(archiveFile);
@@ -97,22 +100,86 @@ public class BuildArchiver : IBuildArchiver
             parent.Create();
         }
 
+        IReadOnlyList<(string SourcePath, string EntryName)> archiveEntries =
+            entries ?? EnumerateEntries(sourceDirectory);
+
         if (string.Equals(format, ArchiveFormats.Zip, StringComparison.OrdinalIgnoreCase))
         {
-            // The caller names the archive file. The entries sit at the archive root, with no
-            // wrapping project folder.
-            await ZipFile.CreateFromDirectoryAsync(
-                    sourceDirectory.FullName, archiveFile.FullName, CompressionLevel.Optimal, includeBaseDirectory: false,
-                    cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            if (entries is null)
+            {
+                // The caller names the archive file. The entries sit at the archive root, with no
+                // wrapping project folder.
+                await ZipFile.CreateFromDirectoryAsync(
+                        sourceDirectory.FullName, archiveFile.FullName, CompressionLevel.Optimal, includeBaseDirectory: false,
+                        cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                // Explicit entries use the same root-relative names as includeBaseDirectory:
+                // false and add no wrapping project folder.
+                await WriteZipEntries(archiveFile.FullName, archiveEntries, cancellationToken).ConfigureAwait(false);
+            }
         }
         else if (string.Equals(format, ArchiveFormats.TarXz, StringComparison.OrdinalIgnoreCase))
         {
-            await CreateTarXz(sourceDirectory, archiveFile, cancellationToken, exitConfiguration).ConfigureAwait(false);
+            await CreateTarXz(archiveEntries, archiveFile, cancellationToken, exitConfiguration).ConfigureAwait(false);
         }
         else
         {
-            await CreateTarGz(sourceDirectory, archiveFile, cancellationToken).ConfigureAwait(false);
+            await CreateTarGz(archiveEntries, archiveFile, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Lists every file under the source folder with its name relative to that folder. This is
+    /// the default entry list for callers that supply no explicit entries, and it keeps the
+    /// folder-tree path of the archiver unchanged.
+    /// </summary>
+    /// <param name="sourceDirectory">The per-rid output folder to enumerate.</param>
+    /// <returns>One entry per file, with a forward-slash entry name.</returns>
+    private static List<(string SourcePath, string EntryName)> EnumerateEntries(DirectoryInfo sourceDirectory)
+    {
+        List<(string SourcePath, string EntryName)> entries = [];
+
+        foreach (string file in Directory.EnumerateFiles(sourceDirectory.FullName, "*", SearchOption.AllDirectories))
+        {
+            string entryName = Path.GetRelativePath(sourceDirectory.FullName, file).Replace('\\', '/');
+            entries.Add((file, entryName));
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Writes the explicit entries into a zip at the archive root, with no wrapping project
+    /// folder. Each entry name already carries its archive-root-relative path.
+    /// </summary>
+    /// <param name="archivePath">The zip file to write.</param>
+    /// <param name="entries">The source file and entry name pairs to write.</param>
+    /// <param name="cancellationToken"></param>
+    private static async Task WriteZipEntries(
+        string archivePath,
+        IReadOnlyList<(string SourcePath, string EntryName)> entries,
+        CancellationToken cancellationToken)
+    {
+#pragma warning disable MA0004
+        await using FileStream archiveStream = new(
+            archivePath, FileMode.Create, FileAccess.Write, FileShare.None,
+            bufferSize: 4096, useAsync: true);
+#pragma warning restore MA0004
+        using ZipArchive archive = new(archiveStream, ZipArchiveMode.Create, leaveOpen: false);
+
+        foreach ((string sourcePath, string entryName) in entries)
+        {
+            ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+            using Stream entryStream = entry.Open();
+#pragma warning disable MA0004
+            await using FileStream sourceStream = new(
+                sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: 4096, useAsync: true);
+#pragma warning restore MA0004
+            await sourceStream.CopyToAsync(entryStream, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -146,20 +213,21 @@ public class BuildArchiver : IBuildArchiver
     }
 
     /// <summary>
-    /// Writes the source folder's file tree as an xz-compressed tar archive by handing the tar
-    /// stream to the system <c>xz</c> binary: the tar is staged beside the target archive, xz
-    /// compresses it to the staged <c>.xz</c> file, and that file becomes the archive. The
-    /// compression is xz's, never a managed stream, so a machine without xz on PATH fails with
+    /// Writes the explicit entries as an xz-compressed tar archive by staging the tar beside
+    /// the target archive, handing it to the system <c>xz</c> binary, and installing the
+    /// compressed result as the archive. The compression is xz's, never a managed stream, so
+    /// a machine without xz on PATH fails with
     /// an environment-not-tooled error naming the binary instead of silently shipping another
     /// format. Staging never outlives the call: the finally block clears the staged tar and any
     /// product a failed run left behind.
     /// </summary>
-    /// <param name="sourceDirectory">The per-rid output folder to archive.</param>
+    /// <param name="entries">The source file and entry name pairs to write.</param>
     /// <param name="archiveFile">The .tar.xz file to create.</param>
     /// <param name="cancellationToken"></param>
+    /// <param name="exitConfiguration">The bound for the <c>xz</c> child.</param>
     /// <exception cref="BuildStageException"><c>xz</c> is missing from PATH, exited nonzero, or wrote no output.</exception>
     private async Task CreateTarXz(
-        DirectoryInfo sourceDirectory,
+        IReadOnlyList<(string SourcePath, string EntryName)> entries,
         FileInfo archiveFile,
         CancellationToken cancellationToken,
         ProcessExitConfiguration? exitConfiguration)
@@ -171,7 +239,7 @@ public class BuildArchiver : IBuildArchiver
 
         try
         {
-            await WriteTar(stagedTar, sourceDirectory, cancellationToken).ConfigureAwait(false);
+            await WriteTar(stagedTar, entries, cancellationToken).ConfigureAwait(false);
             await CompressWithSystemXz(
                     stagedTar, stagedXz, archiveFile, cancellationToken, exitConfiguration)
                 .ConfigureAwait(false);
@@ -244,13 +312,16 @@ public class BuildArchiver : IBuildArchiver
     }
 
     /// <summary>
-    /// Writes the source folder's file tree as a gzip-compressed tar archive, with entry names
-    /// relative to the source folder.
+    /// Writes the explicit entries as a gzip-compressed tar archive, with names relative to
+    /// the archive root.
     /// </summary>
-    /// <param name="sourceDirectory">The per-rid output folder to archive.</param>
+    /// <param name="entries">The source file and entry name pairs to write.</param>
     /// <param name="archiveFile">The .tar.gz file to create.</param>
     /// <param name="cancellationToken"></param>
-    private async Task CreateTarGz(DirectoryInfo sourceDirectory, FileInfo archiveFile, CancellationToken cancellationToken)
+    private async Task CreateTarGz(
+        IReadOnlyList<(string SourcePath, string EntryName)> entries,
+        FileInfo archiveFile,
+        CancellationToken cancellationToken)
     {
         // useAsync: true - the archive write path only awaits (TarWriter.WriteEntryAsync), so the
         // stream must be opened for true async I/O rather than the sync-on-threadpool emulation.
@@ -262,17 +333,20 @@ public class BuildArchiver : IBuildArchiver
         await using TarWriter writer = new(gzipStream, false);
 #pragma warning restore MA0004
 
-        await WriteTarEntries(writer, sourceDirectory, cancellationToken).ConfigureAwait(false);
+        await WriteTarEntries(writer, entries, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Writes the raw tar to <paramref name="stagedTar"/>: the unmanaged-compression half of the
+    /// Writes the raw tar to <paramref name="stagedTar"/>, the unmanaged-compression half of the
     /// tar.xz path, where the tar bytes are staged for the system <c>xz</c> binary to compress.
     /// </summary>
     /// <param name="stagedTar">The staged .tar file to write.</param>
-    /// <param name="sourceDirectory">The per-rid output folder to archive.</param>
+    /// <param name="entries">The source file and entry name pairs to write.</param>
     /// <param name="cancellationToken"></param>
-    private static async Task WriteTar(string stagedTar, DirectoryInfo sourceDirectory, CancellationToken cancellationToken)
+    private static async Task WriteTar(
+        string stagedTar,
+        IReadOnlyList<(string SourcePath, string EntryName)> entries,
+        CancellationToken cancellationToken)
     {
 #pragma warning disable MA0004
         await using FileStream fileStream = new(
@@ -281,26 +355,24 @@ public class BuildArchiver : IBuildArchiver
         await using TarWriter writer = new(fileStream, false);
 #pragma warning restore MA0004
 
-        await WriteTarEntries(writer, sourceDirectory, cancellationToken).ConfigureAwait(false);
+        await WriteTarEntries(writer, entries, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Writes every file under the source folder into the open tar, one entry per file with its
-    /// name relative to the source folder. Shared by the gzip and xz paths so both formats
-    /// archive the identical tree.
+    /// Writes every explicit entry into the open tar. Shared by the gzip and xz paths so both
+    /// formats archive the identical entry list.
     /// </summary>
     /// <param name="writer">The open tar writer.</param>
-    /// <param name="sourceDirectory">The per-rid output folder to archive.</param>
+    /// <param name="entries">The source file and entry name pairs to write.</param>
     /// <param name="cancellationToken"></param>
     private static async Task WriteTarEntries(
         TarWriter writer,
-        DirectoryInfo sourceDirectory,
+        IReadOnlyList<(string SourcePath, string EntryName)> entries,
         CancellationToken cancellationToken)
     {
-        foreach (string file in Directory.EnumerateFiles(sourceDirectory.FullName, "*", SearchOption.AllDirectories))
+        foreach ((string sourcePath, string entryName) in entries)
         {
-            string entryName = Path.GetRelativePath(sourceDirectory.FullName, file).Replace('\\', '/');
-            await writer.WriteEntryAsync(file, entryName, cancellationToken).ConfigureAwait(false);
+            await writer.WriteEntryAsync(sourcePath, entryName, cancellationToken).ConfigureAwait(false);
         }
     }
 

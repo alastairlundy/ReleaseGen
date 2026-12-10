@@ -45,4 +45,12 @@ public sealed class ManifestTarget
     /// </summary>
     [JsonPropertyName("archiveName")]
     public string? ArchiveName { get; set; }
+
+    /// <summary>
+    /// Files added to this target's executables-kind archives. Each source path resolves from
+    /// the manifest's directory, and each destination is an archive-root-relative path that
+    /// defaults to the source file name. Package-kind targets ignore this key.
+    /// </summary>
+    [JsonPropertyName("extraFiles")]
+    public ExtraFile[] ExtraFiles { get; set; } = [];
 }

@@ -15,7 +15,14 @@ public interface IBuildArchiver
     /// <param name="format">One of <see cref="ArchiveFormats.All"/>.</param>
     /// <param name="cancellationToken"></param>
     /// <param name="exitConfiguration">The bound for the <c>xz</c> child; null uses the 600-second default. Only tar.xz spawns a child.</param>
+    /// <param name="entries">The explicit archive entries, each pairing a source file with its archive-root-relative name. Null archives every file under <paramref name="sourceDirectory"/> with a name relative to that folder.</param>
     /// <exception cref="BuildStageException">The directory to archive does not exist, the tar.xz step timed out, or it failed - most often the environment-not-tooled error naming a missing <c>xz</c> binary.</exception>
     /// <exception cref="ManifestException"><paramref name="format"/> is not a known archive format.</exception>
-    Task CreateArchiveAsync(DirectoryInfo sourceDirectory, FileInfo archiveFile, string format, CancellationToken cancellationToken, ProcessExitConfiguration? exitConfiguration = null);
+    Task CreateArchiveAsync(
+        DirectoryInfo sourceDirectory,
+        FileInfo archiveFile,
+        string format,
+        CancellationToken cancellationToken,
+        ProcessExitConfiguration? exitConfiguration = null,
+        IReadOnlyList<(string SourcePath, string EntryName)>? entries = null);
 }

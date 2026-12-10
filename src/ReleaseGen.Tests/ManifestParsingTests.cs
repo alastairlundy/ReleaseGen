@@ -668,6 +668,111 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task Extra_files_parse_with_a_source_and_an_optional_destination()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "LICENSE.txt" }, { "source": "config/app.json" } ] } ] }""");
+
+        await Assert.That(manifest.Targets[0].ExtraFiles.Length).IsEqualTo(2);
+        await Assert.That(manifest.Targets[0].ExtraFiles[0].Source).IsEqualTo("docs/LICENSE.txt");
+        await Assert.That(manifest.Targets[0].ExtraFiles[0].Destination).IsEqualTo("LICENSE.txt");
+        await Assert.That(manifest.Targets[0].ExtraFiles[1].Destination).IsNull();
+    }
+
+    [Test]
+    public async Task An_absent_extra_files_key_yields_an_empty_list()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"] } ] }""");
+
+        await Assert.That(manifest.Targets[0].ExtraFiles.Length).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task An_empty_extra_file_source_fails_parse_naming_the_target_and_key()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "  " } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("'source'");
+    }
+
+    [Test]
+    public async Task A_parent_segment_extra_file_destination_fails_parse_naming_the_destination()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/notes.txt", "destination": "../secret.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("../secret.txt");
+        await Assert.That(exception.Message).Contains("'..'");
+    }
+
+    [Test]
+    public async Task A_rooted_extra_file_destination_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/notes.txt", "destination": "/etc/notes.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("/etc/notes.txt");
+        await Assert.That(exception.Message).Contains("normalized archive-relative path");
+    }
+
+    [Test]
+    public async Task A_non_normalized_extra_file_destination_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "./LICENSE.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("./LICENSE.txt");
+        await Assert.That(exception.Message).Contains("normalized archive-relative path");
+    }
+
+    [Test]
+    public async Task A_duplicate_extra_file_destination_fails_parse_naming_the_target_key_and_destination()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "LICENSE.txt" }, { "source": "other/LICENSE.txt", "destination": "LICENSE.txt" } ] } ] }"""));
+
+        // Both the declared form and the default source file name feed the same uniqueness check.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("LICENSE.txt");
+        await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task A_duplicate_defaulted_extra_file_destination_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt" }, { "source": "other/LICENSE.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("LICENSE.txt");
+        await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task An_unknown_member_in_an_extra_file_entry_fails_strict_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "extra": true } ] } ] }"""));
+
+        // The new field joins the strict parse path without opening it for typos.
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("extra");
+    }
+
+    [Test]
     public async Task Executable_kind_disagreeing_with_the_evaluated_output_type_fails_validation()
     {
         StubProjectInfoProvider provider = new("Library");

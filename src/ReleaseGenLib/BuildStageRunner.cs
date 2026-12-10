@@ -12,7 +12,8 @@ using Models;
 /// The build stage runner: runs <c>dotnet publish -c Release -r &lt;rid&gt;</c> once per
 /// (target project x configured rid) through CliInvoke, fail-fast on the first failing
 /// target/rid with an error naming both plus the exit code, and attaches per-target
-/// archives for executables-kind outputs.
+/// archives for executables-kind outputs. A target's declared <c>extraFiles</c> join those
+/// archives at their destinations; the per-rid publish folder stays publish-output-only.
 ///
 /// <para>
 /// Output layout, all under the invocation directory:
@@ -70,7 +71,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
     }
 
     /// <inheritdoc />
-    /// <exception cref="BuildStageException">Thrown when a publish command invocation exited nonzero, or the output folder is missing when archiving.</exception>
+    /// <exception cref="BuildStageException">Thrown when a publish command invocation exited nonzero, the output folder is missing when archiving, or an extra file source is missing or its destination collides.</exception>
     /// <exception cref="ManifestException">Thrown when a target's project path or archive format fails validation.</exception>
     public async Task RunAsync(BuildStageRequest request, CancellationToken cancellationToken)
     {
@@ -242,6 +243,12 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 // warning per (target, rid) pair.
                 if (target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase))
                 {
+                    // One entry list serves every format of this (target, rid): publish-output
+                    // files first, then the declared extras. The source checks run in dry run
+                    // too, before the plan is built and without writing anything.
+                    List<(string SourcePath, string EntryName)> archiveEntries = ResolveArchiveEntries(
+                        target, rid, request.ManifestDirectory.FullName, outputDirectory, request.RunMode);
+
                     foreach (string archiveFormat in archiveFormats)
                     {
                         if (string.Equals(archiveFormat, ArchiveFormats.None, StringComparison.Ordinal))
@@ -268,7 +275,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                                 $"build: archiving '{outputDirectory.FullName}' to '{archiveFile.FullName}' ({archiveFormat}).",
                             ExecuteAsync = token => _buildArchiver.CreateArchiveAsync(
                                 outputDirectory, archiveFile, archiveFormat, token,
-                                isTarXz ? archiveExitConfiguration : null),
+                                isTarXz ? archiveExitConfiguration : null, archiveEntries),
                             ArtifactPaths = [archiveFile.FullName],
                             Condition = $"output folder '{outputDirectory.FullName}' exists",
                         };
@@ -289,6 +296,74 @@ public sealed class BuildStageRunner : IBuildStageRunner
             request.RunMode == StageRunMode.Execute
                 ? $"build: published {manifest.Targets.Count} target(s) x {runtimeIdentifiers.Length} runtime identifier(s) under '{request.OutputRoot.FullName}'."
                 : $"build: planned {manifest.Targets.Count} target(s) x {runtimeIdentifiers.Length} runtime identifier(s); the dry run wrote nothing.");    }
+
+    /// <summary>
+    /// Builds one (target, rid) archive entry list: publish-output files first, then each
+    /// declared extra at its destination. A missing extra source fails in both run modes.
+    /// Publish-output destinations exist only after a real publish, so the collision check
+    /// against them runs in execute mode; collisions among extras already failed at parse.
+    /// </summary>
+    /// <param name="target">The target whose extras join the archive.</param>
+    /// <param name="rid">The runtime identifier of the archive.</param>
+    /// <param name="manifestDirectory">The directory that relative source paths resolve from.</param>
+    /// <param name="outputDirectory">The rid's publish output folder.</param>
+    /// <param name="runMode">Whether this is a real run or a dry run.</param>
+    /// <returns>The source file and archive entry name pairs every format writes.</returns>
+    /// <exception cref="BuildStageException">An extra file is missing or claims a destination already used by a publish-output file or another extra.</exception>
+    private static List<(string SourcePath, string EntryName)> ResolveArchiveEntries(
+        ManifestTarget target,
+        string rid,
+        string manifestDirectory,
+        DirectoryInfo outputDirectory,
+        StageRunMode runMode)
+    {
+        List<(string SourcePath, string EntryName)> entries = [];
+        HashSet<string> destinations = new(StringComparer.Ordinal);
+        string subject = $"build: target '{target.Project}' with runtime identifier '{rid}'";
+
+        if (runMode == StageRunMode.Execute && Directory.Exists(outputDirectory.FullName))
+        {
+            foreach (string file in Directory.EnumerateFiles(outputDirectory.FullName, "*", SearchOption.AllDirectories))
+            {
+                string entryName = Path.GetRelativePath(outputDirectory.FullName, file).Replace('\\', '/');
+                entries.Add((file, entryName));
+                destinations.Add(entryName);
+            }
+        }
+
+        foreach (ExtraFile extra in target.ExtraFiles)
+        {
+            string sourcePath = Path.IsPathRooted(extra.Source)
+                ? extra.Source
+                : Path.Combine(manifestDirectory, extra.Source);
+            string destination = extra.Destination ?? SourceFileName(extra.Source);
+
+            if (!File.Exists(sourcePath))
+            {
+                throw new BuildStageException(
+                    $"{subject} declares 'extraFiles' source '{extra.Source}' at '{sourcePath}', which does not exist. Fix: create the file or correct the 'source' value in 'extraFiles'.");
+            }
+
+            if (!destinations.Add(destination))
+            {
+                throw new BuildStageException(
+                    $"{subject} declares 'extraFiles' destination '{destination}', which collides with a publish-output file or another extra file. Fix: give the extra file a distinct 'destination' in 'extraFiles'.");
+            }
+
+            entries.Add((sourcePath, destination));
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Takes the file name from an extra's source with either slash form. A default
+    /// destination then resolves the same way on every host OS.
+    /// </summary>
+    /// <param name="source">The declared source path.</param>
+    /// <returns>The last non-empty path segment.</returns>
+    private static string SourceFileName(string source) =>
+        source.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)[^1];
 
     /// <summary>
     /// Replays one executed publish command's captured output through the request's sinks and fails the
