@@ -224,6 +224,47 @@ public class PlannedCommandTests
         });
     }
 
+    [Test]
+    public async Task A_dry_run_plans_the_mapped_formats_for_each_rid()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "zip", "linux-x64": "tar.gz" } } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] }, "publish": { "sources": [] } }""");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build", "--dry-run");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            // Each rid plans its own mapped format beside its own archive name. No format the
+            // map did not declare appears in the plan. The console wraps long paths, so the
+            // assertions name the archive and format rather than the full path.
+            await Assert.That(console).Contains("Alpha-win-x64.zip' (zip)");
+            await Assert.That(console).Contains("Alpha-linux-x64.tar.gz' (tar.gz)");
+            await Assert.That(console).DoesNotContain("Alpha-win-x64.tar.gz");
+            await Assert.That(console).DoesNotContain("Alpha-linux-x64.zip");
+            await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release"))).IsFalse();
+
+            // The --rids subset still narrows the planned rids to the requested one.
+            string subsetConsole = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build", "--dry-run",
+                    "--rids", "win-x64");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            await Assert.That(subsetConsole).Contains("Alpha-win-x64.zip' (zip)");
+            await Assert.That(subsetConsole).DoesNotContain("Alpha-linux-x64");
+        });
+    }
+
     /// <summary>
     /// One runner under the build Stage's resolved bound - what the resolver hands out when
     /// neither the Manifest nor the command line names a timeout - so the runner-level tests
