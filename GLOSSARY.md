@@ -26,7 +26,7 @@ A per-invocation comma-separated narrowing of the manifest's runtimeIdentifiers,
 
 ## RID OS family
 
-The operating-system grouping a runtime identifier belongs to: Windows-family, portable `any-*`, or Unix-based. Archive defaults follow this grouping. Single-file defaults follow the host OS in `BuildSwitchResolver`; on a Windows host they also require the resolved archive format to be zip.
+The operating-system grouping a runtime identifier belongs to: Windows-family (`win-*`), portable `any-*`, or Unix-based (every other RID). Archive defaults follow this grouping: zip alone for Windows-family and portable `any-*` RIDs, and zip and tar.gz for Unix-based RIDs. Single-file defaults follow the host OS in `BuildSwitchResolver`; on a Windows host they also require the resolved archive format to be zip.
 
 ## Target
 
