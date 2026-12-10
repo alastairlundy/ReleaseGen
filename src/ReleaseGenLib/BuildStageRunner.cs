@@ -181,13 +181,18 @@ public sealed class BuildStageRunner : IBuildStageRunner
 
                     // Remove any stale archive for this (target, rid) under the resolved stem,
                     // regardless of the format a previous run used, so switching formats leaves
-                    // no orphaned file beside the new one.
-                    foreach (string staleExtension in StaleArchiveExtensions)
+                    // no orphaned file beside the new one. Only an executables target writes
+                    // archives, so only it sweeps them. A package-kind target that shares this
+                    // stem would otherwise delete an executables target's archive.
+                    if (target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase))
                     {
-                        string stalePath = archiveStem + staleExtension;
-                        if (File.Exists(stalePath))
+                        foreach (string staleExtension in StaleArchiveExtensions)
                         {
-                            File.Delete(stalePath);
+                            string stalePath = archiveStem + staleExtension;
+                            if (File.Exists(stalePath))
+                            {
+                                File.Delete(stalePath);
+                            }
                         }
                     }
                 }
@@ -313,10 +318,12 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 : $"build: planned {manifest.Targets.Count} target(s) x {runtimeIdentifiers.Length} runtime identifier(s); the dry run wrote nothing.");    }
 
     /// <summary>
-    /// Builds one (target, rid) archive entry list: publish-output files first, then each
-    /// declared extra at its destination. A missing extra source fails in both run modes.
-    /// Publish-output destinations exist only after a real publish, so the collision check
-    /// against them runs in execute mode; collisions among extras already failed at parse.
+    /// Builds one (target, rid) archive entry list: publish-output files first, then empty
+    /// publish-output directories, then each declared extra at its destination. A missing
+    /// extra source fails in both run modes. Publish-output destinations exist only after a
+    /// real publish, so the collision check against them runs in execute mode. Destination
+    /// comparison follows the rid OS family, and a destination conflicts when it equals
+    /// another destination or passes through a file the other destination names.
     /// </summary>
     /// <param name="target">The target whose extras join the archive.</param>
     /// <param name="rid">The runtime identifier of the archive.</param>
@@ -333,7 +340,14 @@ public sealed class BuildStageRunner : IBuildStageRunner
         StageRunMode runMode)
     {
         List<(string SourcePath, string EntryName)> entries = [];
-        HashSet<string> destinations = new(StringComparer.Ordinal);
+        List<string> destinations = [];
+
+        // Destination comparison follows the rid's filesystem. A Windows-family rid extracts
+        // archives onto a case-insensitive filesystem, so case variants of one path collide
+        // there. A Unix-based rid keeps case variants distinct.
+        StringComparison comparison = rid.StartsWith("win", StringComparison.OrdinalIgnoreCase)
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
         string subject = $"build: target '{target.Project}' with runtime identifier '{rid}'";
 
         if (runMode == StageRunMode.Execute && Directory.Exists(outputDirectory.FullName))
@@ -344,6 +358,8 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 entries.Add((file, entryName));
                 destinations.Add(entryName);
             }
+
+            entries.AddRange(EmptyDirectoryEntries(outputDirectory));
         }
 
         foreach (ExtraFile extra in target.ExtraFiles)
@@ -359,17 +375,61 @@ public sealed class BuildStageRunner : IBuildStageRunner
                     $"{subject} declares 'extraFiles' source '{extra.Source}' at '{sourcePath}', which does not exist. Fix: create the file or correct the 'source' value in 'extraFiles'.");
             }
 
-            if (!destinations.Add(destination))
+            string? conflicting = destinations.FirstOrDefault(
+                existing => DestinationsConflict(destination, existing, comparison));
+
+            if (conflicting is not null)
             {
                 throw new BuildStageException(
-                    $"{subject} declares 'extraFiles' destination '{destination}', which collides with a publish-output file or another extra file. Fix: give the extra file a distinct 'destination' in 'extraFiles'.");
+                    $"{subject} declares 'extraFiles' destination '{destination}', which collides with '{conflicting}', a publish-output file or another extra file. One destination is a file that the other uses as a folder, or both name the same file. Fix: give the extra file a distinct 'destination' in 'extraFiles'.");
             }
 
+            destinations.Add(destination);
             entries.Add((sourcePath, destination));
         }
 
         return entries;
     }
+
+    /// <summary>
+    /// Lists the publish-output directories that hold no files under them. A directory with
+    /// no files produces no file entry, so the archive needs an entry for it or the
+    /// directory is lost. Each entry name ends in a slash. Extra files never add a
+    /// directory entry, so this list covers the publish folder only.
+    /// </summary>
+    /// <param name="outputDirectory">The rid publish output folder.</param>
+    /// <returns>One entry per empty published directory.</returns>
+    private static List<(string SourcePath, string EntryName)> EmptyDirectoryEntries(DirectoryInfo outputDirectory)
+    {
+        List<(string SourcePath, string EntryName)> entries = [];
+
+        foreach (string directory in Directory.EnumerateDirectories(outputDirectory.FullName, "*", SearchOption.AllDirectories))
+        {
+            if (Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Any())
+            {
+                continue;
+            }
+
+            string entryName = Path.GetRelativePath(outputDirectory.FullName, directory).Replace('\\', '/') + "/";
+            entries.Add((directory, entryName));
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Reports whether two archive destinations cannot both exist in one archive. The
+    /// destinations conflict when they are equal, or when one passes through the other as a
+    /// folder. Sibling destinations under one folder do not conflict.
+    /// </summary>
+    /// <param name="destination">One destination, with forward slashes.</param>
+    /// <param name="other">The other destination, with forward slashes.</param>
+    /// <param name="comparison">The comparison the rid OS family requires.</param>
+    /// <returns><see langword="true"/> when the destinations conflict.</returns>
+    private static bool DestinationsConflict(string destination, string other, StringComparison comparison) =>
+        destination.Equals(other, comparison) ||
+        destination.StartsWith(other + "/", comparison) ||
+        other.StartsWith(destination + "/", comparison);
 
     /// <summary>
     /// Takes the file name from an extra's source with either slash form. A default

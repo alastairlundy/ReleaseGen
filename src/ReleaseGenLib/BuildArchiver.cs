@@ -171,11 +171,33 @@ public class BuildArchiver : IBuildArchiver
 
         foreach ((string sourcePath, string entryName) in entries)
         {
-            ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+            // A directory source is an empty-directory entry. Its name ends in a slash and it
+            // carries no content.
+            bool isDirectory = Directory.Exists(sourcePath);
+            string zipEntryName = isDirectory && !entryName.EndsWith('/')
+                ? entryName + '/'
+                : entryName;
 
-            // Keep the source file's timestamp, as CreateFromDirectory does, instead of
-            // stamping the entry with the time this run happens to create it.
-            entry.LastWriteTime = new DateTimeOffset(File.GetLastWriteTime(sourcePath));
+            ZipArchiveEntry entry = archive.CreateEntry(zipEntryName, CompressionLevel.Optimal);
+
+            // Keep the source timestamp, as CreateFromDirectory does, instead of stamping the
+            // entry with the time this run creates it. A timestamp outside the DOS range the
+            // zip format stores (1980-01-01 through 2107-12-31) would make the setter throw
+            // and leave a partial zip, so it falls back to 1980-01-01.
+            entry.LastWriteTime = ZipTimestamp(sourcePath);
+
+            // Preserve the source Unix mode in the upper external-attribute bits, executable
+            // bits included, as CreateEntryFromFile does. Windows has no Unix mode to read.
+            if (!OperatingSystem.IsWindows())
+            {
+                entry.ExternalAttributes = (int)File.GetUnixFileMode(sourcePath) << 16;
+            }
+
+            if (isDirectory)
+            {
+                continue;
+            }
+
             using Stream entryStream = entry.Open();
 #pragma warning disable MA0004
             await using FileStream sourceStream = new(
@@ -184,6 +206,22 @@ public class BuildArchiver : IBuildArchiver
 #pragma warning restore MA0004
             await sourceStream.CopyToAsync(entryStream, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Returns the source timestamp for a zip entry. A timestamp inside the DOS range the zip
+    /// format stores passes through. A timestamp outside that range returns 1980-01-01, the
+    /// earliest value the format stores.
+    /// </summary>
+    /// <param name="sourcePath">The source file or directory.</param>
+    /// <returns>The timestamp to store on the zip entry.</returns>
+    private static DateTimeOffset ZipTimestamp(string sourcePath)
+    {
+        DateTimeOffset timestamp = new(File.GetLastWriteTime(sourcePath));
+        DateTimeOffset earliest = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        DateTimeOffset latest = new(2107, 12, 31, 23, 59, 58, TimeSpan.Zero);
+
+        return timestamp < earliest || timestamp > latest ? earliest : timestamp;
     }
 
     /// <summary>
