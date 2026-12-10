@@ -815,6 +815,30 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task A_null_extra_file_entry_fails_parse_naming_the_target()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ null ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("null 'extraFiles' entry");
+        await Assert.That(exception.Message).Contains("Fix:");
+    }
+
+    [Test]
+    public async Task An_extra_file_source_without_a_file_name_fails_parse_naming_the_target_and_source()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "/" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'/'");
+        await Assert.That(exception.Message).Contains("does not name a file");
+    }
+
+    [Test]
     public async Task A_parent_segment_extra_file_destination_fails_parse_naming_the_destination()
     {
         ManifestException exception = Capture.Exception<ManifestException>(
@@ -872,6 +896,18 @@ public class ManifestParsingTests
 
         await Assert.That(exception.Message).Contains("LICENSE.txt");
         await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task An_ancestor_or_descendant_extra_file_destination_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "docs" }, { "source": "other/LICENSE.txt", "destination": "docs/LICENSE.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("parent or child");
     }
 
     [Test]

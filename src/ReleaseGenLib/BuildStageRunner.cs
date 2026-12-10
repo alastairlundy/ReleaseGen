@@ -143,6 +143,8 @@ public sealed class BuildStageRunner : IBuildStageRunner
         {
             FileInfo projectFile = _manifestLoader.ResolveProjectFile(target.Project, request.ManifestDirectory.FullName);
             string projectName = Path.GetFileNameWithoutExtension(projectFile.Name);
+            bool isExecutablesTarget =
+                target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase);
 
             foreach (string rid in runtimeIdentifiers)
             {
@@ -193,15 +195,21 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 {
                     RemoveFolderIfPresent(outputDirectory);
 
-                    // Remove any stale archive for this (target, rid) under the resolved stem,
-                    // regardless of the format a previous run used, so switching formats leaves
-                    // no orphaned file beside the new one.
-                    foreach (string staleExtension in StaleArchiveExtensions)
+                    // Only executables targets write archives. A package-only target can share
+                    // a default stem with an executables target on the same project, so letting
+                    // it sweep that stem would delete the other target's archives.
+                    if (isExecutablesTarget)
                     {
-                        string stalePath = archiveStem + staleExtension;
-                        if (File.Exists(stalePath))
+                        // Remove any stale archive for this (target, rid) under the resolved stem,
+                        // regardless of the format a previous run used, so switching formats leaves
+                        // no orphaned file beside the new one.
+                        foreach (string staleExtension in StaleArchiveExtensions)
                         {
-                            File.Delete(stalePath);
+                            string stalePath = archiveStem + staleExtension;
+                            if (File.Exists(stalePath))
+                            {
+                                File.Delete(stalePath);
+                            }
                         }
                     }
                 }
@@ -214,7 +222,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 // Only executables-kind outputs get archives; package kinds and 'none' never
                 // do. tar.xz on a Windows-family or portable any-* rid is skipped with one
                 // warning per (target, rid) pair.
-                if (target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase))
+                if (isExecutablesTarget)
                 {
                     // One entry list serves every format of this (target, rid): publish-output
                     // files first, then the declared extras. The source checks run in dry run
@@ -412,7 +420,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
     /// <param name="outputDirectory">The rid's publish output folder.</param>
     /// <param name="runMode">Whether this is a real run or a dry run.</param>
     /// <returns>The source file and archive entry name pairs every format writes.</returns>
-    /// <exception cref="BuildStageException">An extra file is missing or claims a destination already used by a publish-output file or another extra.</exception>
+    /// <exception cref="BuildStageException">An extra file is missing, or its destination duplicates or overlaps one used by a publish-output file or another extra.</exception>
     private static List<(string SourcePath, string EntryName)> ResolveArchiveEntries(
         ManifestTarget target,
         string rid,
@@ -451,6 +459,12 @@ public sealed class BuildStageRunner : IBuildStageRunner
             {
                 throw new BuildStageException(
                     $"{subject} declares 'extraFiles' destination '{destination}', which collides with a publish-output file or another extra file. Fix: give the extra file a distinct 'destination' in 'extraFiles'.");
+            }
+
+            if (ArchiveDestinations.HasAncestorOrDescendant(destinations, destination))
+            {
+                throw new BuildStageException(
+                    $"{subject} declares 'extraFiles' destination '{destination}', which is a parent or child of a publish-output file or another extra file. Fix: use a destination that does not overlap another archive path.");
             }
 
             entries.Add((sourcePath, destination));

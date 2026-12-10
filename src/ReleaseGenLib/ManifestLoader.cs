@@ -159,13 +159,14 @@ public sealed class ManifestLoader : IManifestLoader
     }
 
     /// <summary>
-    /// Checks each target's extra-file shape at parse time. A source must name a file. A
-    /// destination must be a relative path in normalized form, using forward slashes and no
-    /// dot or parent segments. One target may not claim the same destination twice, whether
-    /// the entry declares it or defaults it to the source file name.
+    /// Checks each target's extra-file shape at parse time. An entry must be an object whose
+    /// source names a file. A destination must be a relative path in normalized form, using
+    /// forward slashes and no dot or parent segments. One target may not claim a destination
+    /// twice, or claim one that is a parent or child of another destination, whether the entry
+    /// declares it or defaults it to the source file name.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
-    /// <exception cref="ManifestException">An extra file has an empty source, an invalid destination, or a duplicate destination.</exception>
+    /// <exception cref="ManifestException">An extra-file entry is null, its source is empty or names no file, or its destination is invalid, duplicated, or overlapping another.</exception>
     private static void ValidateExtraFiles(Manifest manifest)
     {
         foreach (ManifestTarget target in manifest.Targets)
@@ -178,15 +179,29 @@ public sealed class ManifestLoader : IManifestLoader
 
             HashSet<string> destinations = new(StringComparer.Ordinal);
 
-            foreach (ExtraFile extra in target.ExtraFiles)
+            foreach (ExtraFile? extra in target.ExtraFiles)
             {
+                if (extra is null)
+                {
+                    throw new ManifestException(
+                        $"Manifest parse failed: the target '{target.Project}' declares a null 'extraFiles' entry. Fix: give the entry an object with a 'source'.");
+                }
+
                 if (string.IsNullOrWhiteSpace(extra.Source))
                 {
                     throw new ManifestException(
                         $"Manifest parse failed: the target '{target.Project}' declares an 'extraFiles' entry with an empty 'source'. Fix: name a file relative to the manifest's directory.");
                 }
 
-                string destination = extra.Destination ?? SourceFileName(extra.Source);
+                string? sourceFileName = SourceFileName(extra.Source);
+
+                if (sourceFileName is null)
+                {
+                    throw new ManifestException(
+                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' source '{extra.Source}', which does not name a file. Fix: name the file relative to the manifest's directory.");
+                }
+
+                string destination = extra.Destination ?? sourceFileName;
 
                 if (!IsNormalizedArchivePath(destination))
                 {
@@ -199,18 +214,28 @@ public sealed class ManifestLoader : IManifestLoader
                     throw new ManifestException(
                         $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}' more than once. Fix: give each extra file a distinct destination.");
                 }
+
+                if (ArchiveDestinations.HasAncestorOrDescendant(destinations, destination))
+                {
+                    throw new ManifestException(
+                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}', which is a parent or child of another destination. Fix: use destinations that do not overlap.");
+                }
             }
         }
     }
 
     /// <summary>
     /// Takes the file name from a source path with either slash form, so an omitted destination
-    /// resolves the same way on every host OS.
+    /// resolves the same way on every host OS. A source with no path segment yields null so
+    /// validation can name the target and the source that has no file name.
     /// </summary>
     /// <param name="source">The declared source path.</param>
-    /// <returns>The last non-empty path segment.</returns>
-    private static string SourceFileName(string source) =>
-        source.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)[^1];
+    /// <returns>The last non-empty path segment, or null when the source names no file.</returns>
+    private static string? SourceFileName(string source)
+    {
+        string[] segments = source.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length == 0 ? null : segments[^1];
+    }
 
     /// <summary>
     /// Reports whether a destination is already a normalized archive path: relative, using
@@ -253,12 +278,12 @@ public sealed class ManifestLoader : IManifestLoader
     /// smaller cap; risky-but-legal Stage values only emit advisory warnings. A declared archive
     /// name template uses only known tokens, is a plain file name, and carries <c>{rid}</c> when
     /// the Manifest declares more than one rid; no two executables targets may resolve to the
-    /// same archive stem for one rid. The build stage resolves absent-key defaults, so
-    /// validation leaves those keys untouched.
+    /// same archive stem across all target/RID pairs. The build stage resolves absent-key
+    /// defaults, so validation leaves those keys untouched.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <param name="manifestFile">The manifest file, for resolving the targets' relative project paths.</param>
-    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid or two executables targets resolve to the same archive stem for a rid, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
+    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid or two executables targets resolve to the same archive stem, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -314,17 +339,18 @@ public sealed class ManifestLoader : IManifestLoader
     /// <summary>
     /// Checks every executables target's resolved archive stems: each stem must stay a plain
     /// file name after token substitution (a runtime identifier can smuggle a separator in),
-    /// and no two executables targets may resolve to the same stem for one rid. A shared stem
-    /// would let a later target's stale sweep delete, and its archives overwrite, an earlier
-    /// target's. Package-kind targets write no archives, so a project split across kinds
-    /// keeps its shared default stem without tripping this check.
+    /// and no two executables targets may resolve to the same stem anywhere in the tree. A
+    /// shared stem would let a later target's stale sweep delete, and its archives overwrite,
+    /// an earlier target's. The stem alone is the reservation key, so the resolved archive
+    /// format does not make a shared name safe. Package-kind targets write no archives, so a
+    /// project split across kinds keeps its shared default stem without tripping this check.
     /// </summary>
     /// <param name="manifest">The parsed manifest, holding the targets and declared rids.</param>
     /// <param name="baseDirectory">The manifest's directory, for resolving directory-form project paths.</param>
-    /// <exception cref="ManifestException">A resolved stem is not a plain file name, or two executables targets share one for a rid.</exception>
+    /// <exception cref="ManifestException">A resolved stem is not a plain file name, or two executables targets share one.</exception>
     private void ValidateArchiveNameStems(Manifest manifest, string baseDirectory)
     {
-        Dictionary<string, ManifestTarget> stemsByRid = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, ManifestTarget> stems = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (ManifestTarget target in manifest.Targets)
         {
@@ -346,16 +372,16 @@ public sealed class ManifestLoader : IManifestLoader
                         $"Manifest validation failed: the target '{target.Project}' resolves 'archiveName' to '{stem}' for the runtime identifier '{rid}', which is not a plain archive file name. Fix: remove directory separators and invalid file-name characters from the 'archiveName' template or the runtime identifier.");
                 }
 
-                string key = rid + '\0' + stem;
-
-                if (stemsByRid.TryGetValue(key, out ManifestTarget? existing) &&
+                // One stem names one archive path for every rid and format, so reserve it
+                // across all pairs rather than per rid.
+                if (stems.TryGetValue(stem, out ManifestTarget? existing) &&
                     !ReferenceEquals(existing, target))
                 {
                     throw new ManifestException(
-                        $"Manifest validation failed: the targets '{existing.Project}' and '{target.Project}' resolve 'archiveName' to the same archive stem '{stem}' for the runtime identifier '{rid}', so their archives would overwrite each other. Fix: give each executables target a distinct 'archiveName', for example by including '{ArchiveNameTemplate.ProjectToken}'.");
+                        $"Manifest validation failed: the targets '{existing.Project}' and '{target.Project}' resolve 'archiveName' to the same archive stem '{stem}', so their archives would overwrite each other. Fix: give each executables target a distinct 'archiveName', for example by including '{ArchiveNameTemplate.ProjectToken}'.");
                 }
 
-                stemsByRid[key] = target;
+                stems[stem] = target;
             }
         }
     }

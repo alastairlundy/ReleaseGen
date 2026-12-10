@@ -152,7 +152,10 @@ public class BuildArchiver : IBuildArchiver
 
     /// <summary>
     /// Writes the explicit entries into a zip at the archive root, with no wrapping project
-    /// folder. Each entry name already carries its archive-root-relative path.
+    /// folder. Each entry name already carries its archive-root-relative path. The file-entry
+    /// API copies the source timestamp and, on Unix, the source permission bits, so publish
+    /// binaries keep their executable mode after extraction. It also replaces a timestamp
+    /// outside the zip range with 1980-01-01.
     /// </summary>
     /// <param name="archivePath">The zip file to write.</param>
     /// <param name="entries">The source file and entry name pairs to write.</param>
@@ -171,18 +174,9 @@ public class BuildArchiver : IBuildArchiver
 
         foreach ((string sourcePath, string entryName) in entries)
         {
-            ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
-
-            // Keep the source file's timestamp, as CreateFromDirectory does, instead of
-            // stamping the entry with the time this run happens to create it.
-            entry.LastWriteTime = new DateTimeOffset(File.GetLastWriteTime(sourcePath));
-            using Stream entryStream = entry.Open();
-#pragma warning disable MA0004
-            await using FileStream sourceStream = new(
-                sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                bufferSize: 4096, useAsync: true);
-#pragma warning restore MA0004
-            await sourceStream.CopyToAsync(entryStream, cancellationToken).ConfigureAwait(false);
+            await archive.CreateEntryFromFileAsync(
+                    sourcePath, entryName, CompressionLevel.Optimal, cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 

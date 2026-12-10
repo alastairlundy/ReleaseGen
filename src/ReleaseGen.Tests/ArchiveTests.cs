@@ -201,6 +201,60 @@ public class ArchiveTests
     }
 
     [Test]
+    public async Task An_explicit_zip_entry_clamps_an_out_of_range_timestamp_to_1980()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        DirectoryInfo source = SourceFolderWithContent(workspace, out _);
+        string earlyFile = Path.Combine(source.FullName, "Alpha.exe");
+        string lateFile = Path.Combine(source.FullName, "runtimes", "native.dll");
+        File.SetLastWriteTime(earlyFile, new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Local));
+        File.SetLastWriteTime(lateFile, new DateTime(2108, 1, 1, 0, 0, 0, DateTimeKind.Local));
+        FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-win-x64.zip"));
+
+        await _archiver.CreateArchiveAsync(
+            source, archive, ArchiveFormats.Zip, CancellationToken.None,
+            entries: [(earlyFile, "Alpha.exe"), (lateFile, "runtimes/native.dll")]);
+
+        // Both ends outside the zip range fall back to the first representable date, while
+        // the same API keeps in-range timestamps as-is (the preceding test).
+        await using ZipArchive zip = await ZipFile.OpenReadAsync(archive.FullName);
+        await Assert.That(zip.Entries.Count).IsEqualTo(2);
+        foreach (ZipArchiveEntry entry in zip.Entries)
+        {
+            await Assert.That(entry.LastWriteTime.Year).IsEqualTo(1980);
+        }
+    }
+
+    [Test]
+    public async Task An_explicit_zip_entry_keeps_unix_executable_mode()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // Unix file modes do not exist on Windows; Unix runners exercise this assertion.
+            return;
+        }
+
+        using TestWorkspace workspace = TestWorkspace.Create();
+        DirectoryInfo source = SourceFolderWithContent(workspace, out _);
+        string sourceFile = Path.Combine(source.FullName, "Alpha.exe");
+        File.SetUnixFileMode(
+            sourceFile,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-win-x64.zip"));
+
+        await _archiver.CreateArchiveAsync(
+            source, archive, ArchiveFormats.Zip, CancellationToken.None,
+            entries: [(sourceFile, "Alpha.exe")]);
+
+        await using ZipArchive zip = await ZipFile.OpenReadAsync(archive.FullName);
+        ZipArchiveEntry entry = zip.Entries.Single();
+        UnixFileMode mode = (UnixFileMode)((uint)entry.ExternalAttributes >> 16);
+
+        await Assert.That((mode & UnixFileMode.UserExecute) != 0).IsTrue();
+    }
+
+    [Test]
     public async Task A_target_without_an_archive_key_archives_to_zip()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
@@ -700,6 +754,26 @@ public class ArchiveTests
     }
 
     [Test]
+    public async Task A_package_only_target_does_not_sweep_another_targets_archives()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip" }, { "project": "src/Alpha/Alpha.csproj", "kinds": ["lib-package"] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        // Both targets share the default stem. The package-only target runs after the
+        // executables target and must not delete the archive that target just wrote.
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(File.Exists(
+                    Path.Combine(workspace.Root, "release", "Alpha-win-x64.zip"))).IsTrue();
+        });
+    }
+
+    [Test]
     public async Task Extra_files_are_zipped_at_their_destinations_and_stay_out_of_the_publish_folder()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
@@ -840,6 +914,31 @@ public class ArchiveTests
             await Assert.That(console).Contains("win-x64");
             await Assert.That(console).Contains("publish-output.txt");
             await Assert.That(console).Contains("collides");
+            await Assert.That(console).Contains("Fix:");
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_overlapping_publish_output_fails()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "publish-output.txt/nested.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("publish-output.txt/nested.txt");
+            await Assert.That(console).Contains("parent or child");
             await Assert.That(console).Contains("Fix:");
         });
     }
