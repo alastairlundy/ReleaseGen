@@ -644,7 +644,10 @@ public class ArchiveTests
                 await Assert.That(exitCode).IsEqualTo(0);
             });
 
-            await Assert.That(console).Contains("Alpha-win-x64-release.zip");
+            // Spectre wraps long lines, and a wrap can land inside the extension, so the
+            // archive assertion runs on a whitespace-free copy.
+            string compact = string.Concat(console.Where(static c => !char.IsWhiteSpace(c)));
+            await Assert.That(compact).Contains("Alpha-win-x64-release.zip");
             await Assert.That(_invoker.Invocations.Count).IsEqualTo(0);
         });
     }
