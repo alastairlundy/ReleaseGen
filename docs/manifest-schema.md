@@ -121,16 +121,19 @@ ReleaseGen never passes `PackAsTool` as a build switch. The project file stays a
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
 | `preset` | string | No | The global build preset key. One of the four [preset names](presets.md); absent or `none` means preset none. |
-| `runtimeIdentifiers` | string[] | Yes | The rid list: the build stage publishes once per rid with the Release configuration. |
+| `runtimeIdentifiers` | string[] | Yes | The rid list: the build stage publishes once per rid with the Release configuration, and again per rid with Debug when `build.debug` is true. |
 | `publishAot` | bool | No | Per-key override: publish AOT. |
 | `publishTrimmed` | bool | No | Per-key override: publish trimmed. |
 | `readyToRun` | bool | No | Per-key override: publish ready-to-run. |
 | `selfContained` | bool | No | Per-key override: self-contained deployment. |
 | `singleFile` | bool | No | The single-file opt-out key: `false` disables the single-file defaults; absent leaves the OS rules in force. |
+| `debug` | bool | No (default `false`) | Opt-in Debug publish pass: after the Release pass, publish each (target, rid) with `-c Debug` to `release/debug/<rid>/<project-name>/`. Debug writes binaries only, with no archives or packages. |
 | `timeout` | int | No | The build Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
 | `archiveTimeout` | int | No | The bound for the `tar.xz` compression child in whole seconds, 1 through 3600; absent uses 600. See [Archive compression timeout](#archive-compression-timeout). |
 
-The bool keys are tri-state. Absent means the Manifest does not override the preset default. An explicit key always beats the selected preset. See [build presets](presets.md) and [single-file rules](single-file-rules.md).
+The nullable bool keys are tri-state. Absent means the Manifest does not override the preset default. An explicit key always beats the selected preset. See [build presets](presets.md) and [single-file rules](single-file-rules.md).
+
+`debug` is a plain boolean, not a preset override. Absent or `false` leaves a Release-only build. `true` adds one Debug pass per (target, rid) after the Release pass. The Debug configuration name is fixed as `Debug`, and the Manifest has no general configuration-name key. Debug publishes write binaries only to `release/debug/<rid>/<project-name>/`. Release output, archives, and packages stay where they are, and the [stage handoff contract](stage-handoff.md) still describes what later stages consume. The test stage stays single-configuration (Release).
 
 ### `test` section
 

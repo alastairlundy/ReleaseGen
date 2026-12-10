@@ -117,6 +117,8 @@ A successful write ends with a note naming where the seeded content lives (the `
 Builds release binaries. The stage runs `dotnet publish -c Release -r <rid>` once per target per declared runtime identifier, writing each (target, rid) publish to `release/<rid>/<project-name>/`, and attaching one archive per (target, rid) for each resolved format (`release/<project-name>-<rid>.zip`,
 `.tar.gz`, or `.tar.xz`). With no `archiveFormats` key the default set resolves per rid OS family: zip for Windows-family and portable `any-*` rids, zip plus tar.gz for Unix-based rids. A rid-map form can set formats for exact rids; declared rids missing from the map keep the defaults above. `tar.xz` is opt-in and never a default. Output stays local, and nothing is uploaded.
 
+When the Manifest sets `build.debug` to `true`, the stage repeats the publish per (target, rid) with `-c Debug` and writes the binaries to `release/debug/<rid>/<project-name>/`. The Debug name is fixed, and the Manifest has no general configuration-name key or command-line switch for this pass. Debug writes binaries only, with no archives and no packages. The Release tree at `release/<rid>/<project-name>/` keeps only Release output, and the test and packaging stages stay Release-only. A dry run prints one publish line per configuration, with `-c Debug` marking the Debug pass.
+
 ```
 releasegen build [--preset <name>] [--rids <rids>] [--timeout <seconds>] [--archive-timeout <seconds>] [--dry-run] [--verbose]
 ```
