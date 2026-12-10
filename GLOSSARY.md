@@ -24,6 +24,10 @@ A named set of build settings (aot, trimming, ready-to-run, self-contained, and 
 
 A per-invocation comma-separated narrowing of the manifest's runtimeIdentifiers, chosen with build's --rids flag. It can only leave out rids, never add one, and the manifest's spelling wins for output paths.
 
+## RID OS family
+
+The operating-system grouping a runtime identifier belongs to for archive and single-file defaults: Windows-family, portable `any-*`, or Unix-based rids.
+
 ## Target
 
 A manifest entry naming one project and the artifacts it produces.
