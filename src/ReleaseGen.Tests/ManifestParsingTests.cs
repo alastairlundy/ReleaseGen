@@ -168,6 +168,36 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task Debug_key_parses_to_an_explicit_value()
+    {
+        Manifest manifest = _loader.Parse("""{ "targets": [], "build": { "debug": true } }""");
+
+        await Assert.That(manifest.Build.Debug).IsTrue();
+    }
+
+    [Test]
+    public async Task Absent_debug_key_defaults_to_false()
+    {
+        Manifest manifest = _loader.Parse("""{ "targets": [] }""");
+
+        await Assert.That(manifest.Build.Debug).IsFalse();
+    }
+
+    [Test]
+    public async Task An_unknown_member_alongside_debug_still_fails_strict_parse()
+    {
+        // Declaring the new key does not open the build section. A typo'd sibling still
+        // fails parse naming the typo, and the valid key is never mistaken for it.
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [], "build": { "debug": true, "debig": true } }"""));
+
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("debig");
+        await Assert.That(exception.Message.Contains("debug", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
     public async Task Target_with_an_unknown_artifact_kind_fails_validation_naming_it()
     {
         Manifest manifest = _loader.Parse(

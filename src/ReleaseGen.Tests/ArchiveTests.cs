@@ -18,9 +18,10 @@ using ReleaseGenLib.Models;
 /// Windows-family and any-* rids with one warning each, package kinds never archive, archives
 /// replace any stale file, and an unknown format fails naming the known set. Declared extra
 /// files join each (target, rid) archive at their destinations while the per-rid publish folder
-/// stays publish-output-only. Output stays local under <c>release/</c>. The command-level tests
-/// drive the build stage through the test's own DI container; the pure archive tests need neither
-/// injected service.
+/// stays publish-output-only. With <c>build.debug</c>, a second publish writes binaries only to
+/// <c>release/debug/</c> and leaves the Release tree unchanged. Output stays local under
+/// <c>release/</c>. The command-level tests drive the build stage through the test's own DI
+/// container; the pure archive tests need neither injected service.
 /// </summary>
 [ReleaseGenDi]
 public class ArchiveTests
@@ -884,6 +885,114 @@ public class ArchiveTests
             await Assert.That(console).Contains("skips archive format 'tar.xz'");
             await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release", "win-x64", "Alpha"))).IsTrue();
             await Assert.That(Directory.GetFiles(Path.Combine(workspace.Root, "release"), "Alpha-win-x64*").Length).IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    public async Task A_debug_pass_publishes_binaries_only_into_the_debug_subtree()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": ["zip", "tar.gz"] } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"], "debug": true }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+            string debugRoot = Path.Combine(releaseRoot, "debug");
+
+            // Each pair publishes Release first and Debug second, in manifest rid order.
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(4);
+            string[] commands = _invoker.Invocations.Select(RecordingProcessInvoker.Render).ToArray();
+            await Assert.That(commands[0]).Contains("-c Release");
+            await Assert.That(commands[1]).Contains("-c Debug");
+            await Assert.That(commands[2]).Contains("-c Release");
+            await Assert.That(commands[3]).Contains("-c Debug");
+            await Assert.That(commands[0]).Contains("win-x64");
+            await Assert.That(commands[1]).Contains("win-x64");
+            await Assert.That(commands[2]).Contains("linux-x64");
+            await Assert.That(commands[3]).Contains("linux-x64");
+
+            // Each rid gets a pure Release folder and a separate Debug folder with publish
+            // binaries only. Neither folder holds an archive or a package.
+            foreach (string rid in new[] { "win-x64", "linux-x64" })
+            {
+                string releaseFolder = Path.Combine(releaseRoot, rid, "Alpha");
+                string debugFolder = Path.Combine(debugRoot, rid, "Alpha");
+
+                await Assert.That(Directory.GetFiles(releaseFolder, "*", SearchOption.AllDirectories)
+                        .Select(static file => Path.GetFileName(file)))
+                    .IsEquivalentTo(["publish-output.txt"]);
+                await Assert.That(Directory.GetFiles(debugFolder, "*", SearchOption.AllDirectories)
+                        .Select(static file => Path.GetFileName(file)))
+                    .IsEquivalentTo(["publish-output.txt"]);
+            }
+
+            // Release keeps its archives. The debug subtree has none, and no stage wrote a
+            // package into the release tree.
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.tar.gz"))).IsTrue();
+
+            string[] debugArchives = Directory.GetFiles(debugRoot, "*", SearchOption.AllDirectories)
+                .Where(static file => file.EndsWith(".zip", StringComparison.Ordinal) ||
+                                      file.EndsWith(".tar.gz", StringComparison.Ordinal) ||
+                                      file.EndsWith(".tar.xz", StringComparison.Ordinal))
+                .ToArray();
+            await Assert.That(debugArchives.Length).IsEqualTo(0);
+            await Assert.That(Directory.GetFiles(releaseRoot, "*.nupkg", SearchOption.AllDirectories)
+                    .Length)
+                .IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    public async Task Without_the_debug_key_only_the_release_publish_runs()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(1);
+            await Assert.That(RecordingProcessInvoker.Render(_invoker.Invocations[0]))
+                .Contains("-c Release");
+            await Assert.That(Directory.Exists(
+                Path.Combine(workspace.Root, "release", "debug"))).IsFalse();
+            await Assert.That(File.Exists(
+                Path.Combine(workspace.Root, "release", "win-x64", "Alpha", "publish-output.txt")))
+                .IsTrue();
+        });
+    }
+
+    [Test]
+    public async Task An_explicit_false_debug_key_keeps_the_release_only_layout()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"] } ], "build": { "runtimeIdentifiers": ["win-x64"], "debug": false }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(1);
+            await Assert.That(Directory.Exists(
+                Path.Combine(workspace.Root, "release", "debug"))).IsFalse();
         });
     }
 

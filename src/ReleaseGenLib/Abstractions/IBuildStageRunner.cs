@@ -5,7 +5,8 @@ namespace ReleaseGenLib.Abstractions;
 /// <summary>
 /// Runs the build stage: one <c>dotnet publish -c Release -r &lt;rid&gt;</c> invocation
 /// per configured rid, per executables-kind target, into per-rid folders under the local output
-/// root.
+/// root, plus a Debug publish to <c>release/debug/</c> when the manifest's build section
+/// enables <c>debug</c>.
 /// </summary>
 public interface IBuildStageRunner
 {

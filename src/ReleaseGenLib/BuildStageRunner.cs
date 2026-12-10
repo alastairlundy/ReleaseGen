@@ -14,11 +14,15 @@ using Models;
 /// target/rid with an error naming both plus the exit code, and attaches per-target
 /// archives for executables-kind outputs. A target's declared <c>extraFiles</c> join those
 /// archives at their destinations; the per-rid publish folder stays publish-output-only.
+/// When the manifest's build section enables <c>debug</c>, the same publish runs again with
+/// <c>-c Debug</c> after the Release pass. Debug publishes write binaries only, with no
+/// archives and no packages, so the Release tree keeps the stage-handoff layout.
 ///
 /// <para>
 /// Output layout, all under the invocation directory:
-/// <c>release/&lt;rid&gt;/&lt;project-name&gt;/</c> holds one target's publish binaries for that
-/// rid, and its archive sits beside the per-rid folders under <c>release/</c>. Each (target, rid)
+/// <c>release/&lt;rid&gt;/&lt;project-name&gt;/</c> holds one target's Release publish binaries for
+/// that rid, and its archive sits beside the per-rid folders under <c>release/</c>. The Debug
+/// pass writes to <c>release/debug/&lt;rid&gt;/&lt;project-name&gt;/</c> instead. Each (target, rid)
 /// resolves its formats from the <c>archiveFormats</c> key: the rid's entry when the key is
 /// rid-keyed, the declared list when it is a string or list, or the rid OS family defaults when
 /// the key is absent or omits that rid. Windows-family and portable <c>any-*</c> rids default to
@@ -45,6 +49,19 @@ public sealed class BuildStageRunner : IBuildStageRunner
     /// reports any overflow.
     /// </summary>
     private const long MaxBufferedOutputBytes = 64 * 1024 * 1024;
+
+    /// <summary>
+    /// The configuration names the two publish passes use. The Debug name is fixed by the
+    /// manifest contract, so there is no configuration-name key to resolve.
+    /// </summary>
+    private const string ReleaseConfiguration = "Release";
+    private const string DebugConfiguration = "Debug";
+
+    /// <summary>
+    /// The folder under the output root that holds the Debug pass, kept separate from the
+    /// Release tree the later stages read.
+    /// </summary>
+    private const string DebugOutputDirectoryName = "debug";
 
     /// <summary>
     /// The archive extensions a previous run's stale archive may carry; the sweep deletes every
@@ -174,10 +191,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 // Fresh OS-level checks: DirectoryInfo/FileInfo cache their first probe.
                 if (request.RunMode == StageRunMode.Execute)
                 {
-                    if (Directory.Exists(outputDirectory.FullName))
-                    {
-                        Directory.Delete(outputDirectory.FullName, recursive: true);
-                    }
+                    RemoveFolderIfPresent(outputDirectory);
 
                     // Remove any stale archive for this (target, rid) under the resolved stem,
                     // regardless of the format a previous run used, so switching formats leaves
@@ -192,59 +206,10 @@ public sealed class BuildStageRunner : IBuildStageRunner
                     }
                 }
 
-                List<string> argumentList =
-                [
-                    "publish",
-                    projectFile.FullName,
-                    "-c",
-                    "Release",
-                    "-r",
-                    rid,
-                    "-o",
-                    outputDirectory.FullName,
-                    .. switches.ToArguments(),
-                ];
-
-                // The whole story of this publish: one line both printed modes show, and the
-                // process the runner executes only in a real run.
-                PlannedCommand publishCommand = new()
-                {
-                    CommandLine = $"build: dotnet {string.Join(' ', argumentList)}",
-                    TargetFilePath = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet",
-                    ArgumentList = argumentList,
-                    WorkingDirectory = request.ManifestDirectory.FullName,
-                    ArtifactPaths = [outputDirectory.FullName],
-                    Diagnosis = () =>
-                        $"build: this publish targets '{target.Project}' for runtime identifier '{rid}'; a nonzero exit stops the stage at the first failing target and rid.",
-                };
-
-                BufferedProcessResult? result;
-                try
-                {
-                    result = await plannedCommandRunner.RunAsync(
-                        publishCommand, request.RunMode, request.WriteLine, cancellationToken,
-                        request.WriteDiagnosisLine).ConfigureAwait(false);
-                }
-                catch (CliInvokeTimeoutException)
-                {
-                    // A timer firing is a Stage timeout, never a user cancellation. Fail
-                    // through the same exception the nonzero-exit path uses.
-                    throw new BuildStageException(
-                        $"build: Stage timeout: the 'dotnet publish' child for target '{target.Project}' with runtime identifier '{rid}' timed out at the build Stage's {StageTimeoutResolver.FormatBound(plannedCommandRunner.ExitConfiguration)} bound.");
-                }
-                catch (OperationCanceledException)
-                {
-                    // A caller-requested cancellation keeps its path.
-                    throw;
-                }
-
-                // The dry-run report printed the plan; nothing ran, so there is no result to
-                // replay or fail on.
-                if (result is not null)
-                {
-                    await ReplayPublishResultAsync(result, request, target, rid, cancellationToken)
-                        .ConfigureAwait(false);
-                }
+                await RunPublishPassAsync(
+                        request, plannedCommandRunner, projectFile, target, rid,
+                        ReleaseConfiguration, outputDirectory, switches, cancellationToken)
+                    .ConfigureAwait(false);
 
                 // Only executables-kind outputs get archives; package kinds and 'none' never
                 // do. tar.xz on a Windows-family or portable any-* rid is skipped with one
@@ -304,6 +269,25 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             .ConfigureAwait(false);
                     }
                 }
+
+                if (manifest.Build.Debug)
+                {
+                    // Debug output stays under its own subtree so the Release tree handed to
+                    // later stages keeps only Release binaries and archives. No archive step
+                    // follows this pass, and the package stage reads the Release tree alone.
+                    DirectoryInfo debugOutputDirectory = new(Path.Combine(
+                        request.OutputRoot.FullName, DebugOutputDirectoryName, rid, projectName));
+
+                    if (request.RunMode == StageRunMode.Execute)
+                    {
+                        RemoveFolderIfPresent(debugOutputDirectory);
+                    }
+
+                    await RunPublishPassAsync(
+                            request, plannedCommandRunner, projectFile, target, rid,
+                            DebugConfiguration, debugOutputDirectory, switches, cancellationToken)
+                        .ConfigureAwait(false);
+                }
             }
         }
 
@@ -311,6 +295,103 @@ public sealed class BuildStageRunner : IBuildStageRunner
             request.RunMode == StageRunMode.Execute
                 ? $"build: published {manifest.Targets.Count} target(s) x {runtimeIdentifiers.Length} runtime identifier(s) under '{request.OutputRoot.FullName}'."
                 : $"build: planned {manifest.Targets.Count} target(s) x {runtimeIdentifiers.Length} runtime identifier(s); the dry run wrote nothing.");    }
+
+    /// <summary>
+    /// Plans and runs one publish pass for a (target, rid) pair. The configuration appears in
+    /// the printed command line and in the arguments the real run passes, so the dry report
+    /// shows the same publish the execution performs. A failing child stops the stage through
+    /// <see cref="BuildStageException"/> and names the target, rid, and configuration.
+    /// </summary>
+    /// <param name="request">The build-stage request carrying the manifest and line sinks.</param>
+    /// <param name="plannedCommandRunner">The runner that executes or prints this pass.</param>
+    /// <param name="projectFile">The resolved project file to publish.</param>
+    /// <param name="target">The target being published, for the wording.</param>
+    /// <param name="rid">The runtime identifier being published.</param>
+    /// <param name="configuration">The configuration name, Release or Debug.</param>
+    /// <param name="outputDirectory">The folder receiving this pass's publish binaries.</param>
+    /// <param name="switches">The switches resolved once for this (target, rid) pair.</param>
+    /// <param name="cancellationToken">The stage's cancellation token.</param>
+    /// <exception cref="BuildStageException">The publish child timed out or exited nonzero.</exception>
+    private static async Task RunPublishPassAsync(
+        BuildStageRequest request,
+        PlannedCommandRunner plannedCommandRunner,
+        FileInfo projectFile,
+        ManifestTarget target,
+        string rid,
+        string configuration,
+        DirectoryInfo outputDirectory,
+        PublishSwitchSet switches,
+        CancellationToken cancellationToken)
+    {
+        List<string> argumentList =
+        [
+            "publish",
+            projectFile.FullName,
+            "-c",
+            configuration,
+            "-r",
+            rid,
+            "-o",
+            outputDirectory.FullName,
+            .. switches.ToArguments(),
+        ];
+
+        // One line both printed modes show, and the process the runner executes only in a
+        // real run. The configuration is part of the command line through '-c'.
+        PlannedCommand publishCommand = new()
+        {
+            CommandLine = $"build: dotnet {string.Join(' ', argumentList)}",
+            TargetFilePath = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet",
+            ArgumentList = argumentList,
+            WorkingDirectory = request.ManifestDirectory.FullName,
+            ArtifactPaths = [outputDirectory.FullName],
+            Diagnosis = () =>
+                $"build: this publish targets '{target.Project}' for runtime identifier '{rid}' in configuration '{configuration}'; a nonzero exit stops the stage at the first failing target and rid.",
+        };
+
+        BufferedProcessResult? result;
+        try
+        {
+            result = await plannedCommandRunner.RunAsync(
+                publishCommand, request.RunMode, request.WriteLine, cancellationToken,
+                request.WriteDiagnosisLine).ConfigureAwait(false);
+        }
+        catch (CliInvokeTimeoutException)
+        {
+            // A timer firing is a Stage timeout, never a user cancellation. Fail through
+            // the same exception the nonzero-exit path uses.
+            throw new BuildStageException(
+                $"build: Stage timeout: the 'dotnet publish' child for target '{target.Project}' with runtime identifier '{rid}' in configuration '{configuration}' timed out at the build Stage's {StageTimeoutResolver.FormatBound(plannedCommandRunner.ExitConfiguration)} bound.");
+        }
+        catch (OperationCanceledException)
+        {
+            // A caller-requested cancellation keeps its path.
+            throw;
+        }
+
+        // The dry-run report printed the plan; nothing ran, so there is no result to replay
+        // or fail on.
+        if (result is not null)
+        {
+            await ReplayPublishResultAsync(
+                    result, request, target, rid, configuration, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Deletes one output folder left by an earlier run so stale binaries cannot survive
+    /// into this run. Only execute mode calls it, and a dry run leaves both release trees
+    /// untouched.
+    /// </summary>
+    /// <param name="directory">The output folder to clear.</param>
+    private static void RemoveFolderIfPresent(DirectoryInfo directory)
+    {
+        if (Directory.Exists(directory.FullName))
+        {
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
 
     /// <summary>
     /// Builds one (target, rid) archive entry list: publish-output files first, then each
@@ -382,12 +463,13 @@ public sealed class BuildStageRunner : IBuildStageRunner
 
     /// <summary>
     /// Replays one executed publish command's captured output through the request's sinks and fails the
-    /// stage on a nonzero exit, naming the target, the rid, and the exit code.
+    /// stage on a nonzero exit, naming the target, the rid, the configuration, and the exit code.
     /// </summary>
     /// <param name="result">The executed publish command's process result.</param>
     /// <param name="request">The build-stage request carrying the line sinks.</param>
     /// <param name="target">The target being published, for the wording.</param>
     /// <param name="rid">The runtime identifier being published, for the wording.</param>
+    /// <param name="configuration">The configuration name, Release or Debug, for the wording.</param>
     /// <param name="cancellationToken">The stage's cancellation token.</param>
     /// <exception cref="BuildStageException">The publish command invocation exited nonzero.</exception>
     private static async Task ReplayPublishResultAsync(
@@ -395,6 +477,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
         BuildStageRequest request,
         ManifestTarget target,
         string rid,
+        string configuration,
         CancellationToken cancellationToken)
     {
         await ReplayLines(result.StandardOutput, request.WriteLine, cancellationToken).ConfigureAwait(false);
@@ -402,7 +485,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
         if (result.WasTruncated)
         {
             request.WriteErrorLine?.Invoke(
-                $"build: publish output for target '{target.Project}' with runtime identifier '{rid}' was truncated; some lines did not reach the console.");
+                $"build: publish output for target '{target.Project}' with runtime identifier '{rid}' in configuration '{configuration}' was truncated; some lines did not reach the console.");
         }
 
         await ReplayLines(result.StandardError, request.WriteErrorLine, cancellationToken).ConfigureAwait(false);
@@ -410,7 +493,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
         if (result.ExitCode != 0)
         {
             throw new BuildStageException(
-                $"build: dotnet publish failed for target '{target.Project}' with runtime identifier '{rid}' (exit code {result.ExitCode}).");
+                $"build: dotnet publish failed for target '{target.Project}' with runtime identifier '{rid}' in configuration '{configuration}' (exit code {result.ExitCode}).");
         }
     }
 
