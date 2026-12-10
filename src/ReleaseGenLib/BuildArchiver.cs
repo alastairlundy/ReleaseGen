@@ -100,9 +100,6 @@ public class BuildArchiver : IBuildArchiver
             parent.Create();
         }
 
-        IReadOnlyList<(string SourcePath, string EntryName)> archiveEntries =
-            entries ?? EnumerateEntries(sourceDirectory);
-
         if (string.Equals(format, ArchiveFormats.Zip, StringComparison.OrdinalIgnoreCase))
         {
             if (entries is null)
@@ -118,16 +115,18 @@ public class BuildArchiver : IBuildArchiver
             {
                 // Explicit entries use the same root-relative names as includeBaseDirectory:
                 // false and add no wrapping project folder.
-                await WriteZipEntries(archiveFile.FullName, archiveEntries, cancellationToken).ConfigureAwait(false);
+                await WriteZipEntries(archiveFile.FullName, entries, cancellationToken).ConfigureAwait(false);
             }
         }
         else if (string.Equals(format, ArchiveFormats.TarXz, StringComparison.OrdinalIgnoreCase))
         {
-            await CreateTarXz(archiveEntries, archiveFile, cancellationToken, exitConfiguration).ConfigureAwait(false);
+            await CreateTarXz(
+                entries ?? EnumerateEntries(sourceDirectory), archiveFile, cancellationToken, exitConfiguration).ConfigureAwait(false);
         }
         else
         {
-            await CreateTarGz(archiveEntries, archiveFile, cancellationToken).ConfigureAwait(false);
+            await CreateTarGz(
+                entries ?? EnumerateEntries(sourceDirectory), archiveFile, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -173,6 +172,10 @@ public class BuildArchiver : IBuildArchiver
         foreach ((string sourcePath, string entryName) in entries)
         {
             ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+
+            // Keep the source file's timestamp, as CreateFromDirectory does, instead of
+            // stamping the entry with the time this run happens to create it.
+            entry.LastWriteTime = new DateTimeOffset(File.GetLastWriteTime(sourcePath));
             using Stream entryStream = entry.Open();
 #pragma warning disable MA0004
             await using FileStream sourceStream = new(

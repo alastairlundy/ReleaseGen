@@ -657,6 +657,90 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task A_separator_in_an_archive_name_template_fails_validation_naming_the_key_and_fix()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "../{project}-{rid}" } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // A separator would let the resolved stem escape the release folder.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("../{project}-{rid}");
+        await Assert.That(exception.Message).Contains("plain archive file name");
+        await Assert.That(exception.Message).Contains("Fix:");
+    }
+
+    [Test]
+    public async Task An_empty_archive_name_template_fails_validation()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "" } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("plain archive file name");
+    }
+
+    [Test]
+    public async Task A_separator_in_a_rid_fails_the_resolved_archive_stem()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{project}-{rid}" } ], "build": { "runtimeIdentifiers": ["../evil"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // The template is clean; substitution itself smuggles the separator into the stem.
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("'../evil'");
+        await Assert.That(exception.Message).Contains("App-../evil");
+        await Assert.That(exception.Message).Contains("plain archive file name");
+    }
+
+    [Test]
+    public async Task Two_executables_targets_resolving_to_the_same_stem_fail_validation_naming_both()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveName": "release-{rid}" }, { "project": "src/Beta/Beta.csproj", "kinds": ["executables"], "archiveName": "release-{rid}" } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // The later target would overwrite - and its stale sweep would delete - the earlier
+        // target's archive under the shared stem.
+        await Assert.That(exception.Message).Contains("src/Alpha/Alpha.csproj");
+        await Assert.That(exception.Message).Contains("src/Beta/Beta.csproj");
+        await Assert.That(exception.Message).Contains("release-win-x64");
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("Fix:");
+    }
+
+    [Test]
+    public async Task Distinct_archive_stems_across_targets_validate()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveName": "release-{rid}" }, { "project": "src/Beta/Beta.csproj", "kinds": ["executables"] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        _loader.Validate(manifest, ManifestFileAtTemp());
+    }
+
+    [Test]
+    public async Task A_project_split_across_kinds_keeps_its_shared_default_stem()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"] }, { "project": "src/App/App.csproj", "kinds": ["lib-package"] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        // Only the executables target writes archives, so the shared default stem is no
+        // collision between two archive writers.
+        _loader.Validate(manifest, ManifestFileAtTemp());
+    }
+
+    [Test]
     public async Task The_resolver_substitutes_known_tokens_without_an_extension()
     {
         await Assert.That(

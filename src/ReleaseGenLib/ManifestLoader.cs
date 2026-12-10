@@ -251,13 +251,14 @@ public sealed class ManifestLoader : IManifestLoader
     /// declared tool-package kind agrees with the expanded PackAsTool property. Every declared
     /// Stage timeout must fall within the cap, and the build section's archive timeout within its
     /// smaller cap; risky-but-legal Stage values only emit advisory warnings. A declared archive
-    /// name template uses only known tokens and carries <c>{rid}</c> when the Manifest declares
-    /// more than one rid. The build stage resolves absent-key defaults, so validation leaves
-    /// those keys untouched.
+    /// name template uses only known tokens, is a plain file name, and carries <c>{rid}</c> when
+    /// the Manifest declares more than one rid; no two executables targets may resolve to the
+    /// same archive stem for one rid. The build stage resolves absent-key defaults, so
+    /// validation leaves those keys untouched.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <param name="manifestFile">The manifest file, for resolving the targets' relative project paths.</param>
-    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
+    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid or two executables targets resolve to the same archive stem for a rid, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -306,6 +307,78 @@ public sealed class ManifestLoader : IManifestLoader
                 ValidateProjectEvaluation(target, baseDirectory, declaresExecutables, declaresToolPackage);
             }
         }
+
+        ValidateArchiveNameStems(manifest, baseDirectory);
+    }
+
+    /// <summary>
+    /// Checks every executables target's resolved archive stems: each stem must stay a plain
+    /// file name after token substitution (a runtime identifier can smuggle a separator in),
+    /// and no two executables targets may resolve to the same stem for one rid. A shared stem
+    /// would let a later target's stale sweep delete, and its archives overwrite, an earlier
+    /// target's. Package-kind targets write no archives, so a project split across kinds
+    /// keeps its shared default stem without tripping this check.
+    /// </summary>
+    /// <param name="manifest">The parsed manifest, holding the targets and declared rids.</param>
+    /// <param name="baseDirectory">The manifest's directory, for resolving directory-form project paths.</param>
+    /// <exception cref="ManifestException">A resolved stem is not a plain file name, or two executables targets share one for a rid.</exception>
+    private void ValidateArchiveNameStems(Manifest manifest, string baseDirectory)
+    {
+        Dictionary<string, ManifestTarget> stemsByRid = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (ManifestTarget target in manifest.Targets)
+        {
+            if (!target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string template = target.ArchiveName ?? ArchiveNameTemplate.Default;
+            string projectName = ResolveArchiveProjectName(target, baseDirectory, template);
+
+            foreach (string rid in manifest.Build.RuntimeIdentifiers)
+            {
+                string stem = ArchiveNameTemplate.Resolve(template, projectName, rid);
+
+                if (!ArchiveNameTemplate.IsPlainFileName(stem))
+                {
+                    throw new ManifestException(
+                        $"Manifest validation failed: the target '{target.Project}' resolves 'archiveName' to '{stem}' for the runtime identifier '{rid}', which is not a plain archive file name. Fix: remove directory separators and invalid file-name characters from the 'archiveName' template or the runtime identifier.");
+                }
+
+                string key = rid + '\0' + stem;
+
+                if (stemsByRid.TryGetValue(key, out ManifestTarget? existing) &&
+                    !ReferenceEquals(existing, target))
+                {
+                    throw new ManifestException(
+                        $"Manifest validation failed: the targets '{existing.Project}' and '{target.Project}' resolve 'archiveName' to the same archive stem '{stem}' for the runtime identifier '{rid}', so their archives would overwrite each other. Fix: give each executables target a distinct 'archiveName', for example by including '{ArchiveNameTemplate.ProjectToken}'.");
+                }
+
+                stemsByRid[key] = target;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Takes the project name a resolved archive stem substitutes for <c>{project}</c>, through
+    /// the same project resolution the build stage uses. A template without the token never
+    /// substitutes a project name, so its target's project path is not resolved here.
+    /// </summary>
+    /// <param name="target">The target whose project name is needed.</param>
+    /// <param name="baseDirectory">The manifest's directory, for resolving relative project paths.</param>
+    /// <param name="template">The target's effective archive-name template.</param>
+    /// <returns>The project file name without its extension, or empty when the template omits <c>{project}</c>.</returns>
+    private string ResolveArchiveProjectName(ManifestTarget target, string baseDirectory, string template)
+    {
+        if (!template.Contains(ArchiveNameTemplate.ProjectToken, StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        FileInfo projectFile = ResolveProjectFile(target.Project, baseDirectory);
+
+        return Path.GetFileNameWithoutExtension(projectFile.Name);
     }
 
     /// <summary>

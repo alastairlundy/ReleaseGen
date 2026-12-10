@@ -174,6 +174,32 @@ public class ArchiveTests
     }
 
     [Test]
+    public async Task An_explicit_zip_entry_keeps_its_source_files_timestamp()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        DirectoryInfo source = SourceFolderWithContent(workspace, out _);
+        string sourceFile = Path.Combine(source.FullName, "Alpha.exe");
+        File.SetLastWriteTime(sourceFile, new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Local));
+        FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-win-x64.zip"));
+
+        await _archiver.CreateArchiveAsync(
+            source, archive, ArchiveFormats.Zip, CancellationToken.None,
+            entries: [(sourceFile, "Alpha.exe")]);
+
+        await using ZipArchive zip = await ZipFile.OpenReadAsync(archive.FullName);
+        ZipArchiveEntry entry = zip.Entries.Single();
+
+        // The explicit-entry writer preserves the source timestamp like CreateFromDirectory
+        // did, rather than stamping the entry with this run's creation time. Date and time
+        // components are asserted because the zip format stores two-second-resolution times.
+        await Assert.That(entry.LastWriteTime.Year).IsEqualTo(2001);
+        await Assert.That(entry.LastWriteTime.Month).IsEqualTo(2);
+        await Assert.That(entry.LastWriteTime.Day).IsEqualTo(3);
+        await Assert.That(entry.LastWriteTime.Hour).IsEqualTo(4);
+        await Assert.That(entry.LastWriteTime.Minute).IsEqualTo(5);
+    }
+
+    [Test]
     public async Task A_target_without_an_archive_key_archives_to_zip()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
@@ -830,6 +856,31 @@ public class ArchiveTests
             await Assert.That(exitCode).IsEqualTo(0);
             await Assert.That(Directory.GetFiles(Path.Combine(workspace.Root, "release"), "*.zip"))
                 .Count().IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    public async Task Extra_files_are_not_checked_when_no_format_is_writable_for_the_rid()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": ["none", "tar.xz"], "extraFiles": [ { "source": "docs/missing.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                // 'none' writes nothing and tar.xz is skipped on a Windows rid, so this rid
+                // produces no archive and its missing extra is never resolved.
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            await Assert.That(console).Contains("skips archive format 'tar.xz'");
+            await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release", "win-x64", "Alpha"))).IsTrue();
+            await Assert.That(Directory.GetFiles(Path.Combine(workspace.Root, "release"), "Alpha-win-x64*").Length).IsEqualTo(0);
         });
     }
 

@@ -154,11 +154,19 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 // The build stage resolves the stem from the target's template (or the default)
                 // once here for this (target, rid). Every format of the pair and stale cleanup
                 // use that stem, so renamed and default names both clean up correctly. The format
-                // supplies the extension. The template never does.
-                string archiveStem = Path.Combine(
-                    request.OutputRoot.FullName,
-                    ArchiveNameTemplate.Resolve(
-                        target.ArchiveName ?? ArchiveNameTemplate.Default, projectName, rid));
+                // supplies the extension. The template never does. The resolved stem must stay a
+                // plain file name - token substitution can smuggle a separator in through the
+                // rid - or combining it with the output root would escape the release tree.
+                string resolvedStem = ArchiveNameTemplate.Resolve(
+                    target.ArchiveName ?? ArchiveNameTemplate.Default, projectName, rid);
+
+                if (!ArchiveNameTemplate.IsPlainFileName(resolvedStem))
+                {
+                    throw new BuildStageException(
+                        $"build: target '{target.Project}' with runtime identifier '{rid}' resolves 'archiveName' to '{resolvedStem}', which is not a plain archive file name. Fix: remove directory separators and invalid file-name characters from the 'archiveName' template or the runtime identifier.");
+                }
+
+                string archiveStem = Path.Combine(request.OutputRoot.FullName, resolvedStem);
 
                 // Deterministic local output: a previous run's stale folder or archive must not
                 // leak into this run's binaries (the release/ tree is ours to manage).
@@ -245,9 +253,16 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 {
                     // One entry list serves every format of this (target, rid): publish-output
                     // files first, then the declared extras. The source checks run in dry run
-                    // too, before the plan is built and without writing anything.
-                    List<(string SourcePath, string EntryName)> archiveEntries = ResolveArchiveEntries(
-                        target, rid, request.ManifestDirectory.FullName, outputDirectory, request.RunMode);
+                    // too, before the plan is built and without writing anything - but only
+                    // when this rid actually produces an archive. A rid resolving to 'none'
+                    // alone, or to formats it cannot produce, has no archive to check extras
+                    // against, exactly as a package-kind target has none.
+                    bool hasWritableFormat = archiveFormats.Any(
+                        format => IsWritableArchiveFormat(format, rid));
+                    List<(string SourcePath, string EntryName)> archiveEntries = hasWritableFormat
+                        ? ResolveArchiveEntries(
+                            target, rid, request.ManifestDirectory.FullName, outputDirectory, request.RunMode)
+                        : [];
 
                     foreach (string archiveFormat in archiveFormats)
                     {
@@ -410,6 +425,20 @@ public sealed class BuildStageRunner : IBuildStageRunner
         archiveFormats.Contains(ArchiveFormats.Zip, StringComparer.Ordinal)
             ? ArchiveFormats.Zip
             : archiveFormats[0];
+
+    /// <summary>
+    /// Whether one resolved format produces an archive for a rid: every format except
+    /// <c>none</c> does, except tar.xz on a rid that cannot produce it (the build stage skips
+    /// that pairing with a warning). A rid with no writable format writes no archive, so its
+    /// extra files are never resolved or checked.
+    /// </summary>
+    /// <param name="archiveFormat">One resolved archive format.</param>
+    /// <param name="rid">The runtime identifier being archived for.</param>
+    /// <returns><see langword="true"/> when the format writes an archive for the rid.</returns>
+    private static bool IsWritableArchiveFormat(string archiveFormat, string rid) =>
+        !string.Equals(archiveFormat, ArchiveFormats.None, StringComparison.Ordinal) &&
+        !(string.Equals(archiveFormat, ArchiveFormats.TarXz, StringComparison.Ordinal) &&
+          !ArchiveFormats.SupportsTarXz(rid));
 
     /// <summary>
     /// The file extension one archive format writes: zip is the plain '.zip', and the two tar
