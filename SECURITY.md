@@ -5,7 +5,7 @@
 Do not open a public GitHub issue or pull request for a security vulnerability.
 
 Report vulnerabilities privately through GitHub private vulnerability reporting
-for this repository. Open the Security tab and choose "Report a vulnerability".
+for this repository: [Report a vulnerability](https://github.com/alastairlundy/ReleaseGen/security/advisories/new).
 
 Include the following information in the report:
 
@@ -30,7 +30,7 @@ Versions before 0.4.x are unsupported and receive no security fixes.
 
 ## How reports are handled
 
-The maintainer will acknowledge a report within two to three business days and
+The maintainer will acknowledge a report within 2–3 business days and
 will send status updates while the report remains open.
 
 No specific fix timeline is promised. Fixes are released on a best-effort basis.
