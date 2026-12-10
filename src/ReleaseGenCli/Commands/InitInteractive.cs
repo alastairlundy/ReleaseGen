@@ -7,16 +7,14 @@ using ReleaseGenLib.Models;
 
 /// <summary>
 /// The five-question questionnaire behind init's <c>--interactive</c> flag: build preset,
-/// projects to release, runtime identifiers, archive formats, test projects - asked in that
-/// fixed order, every answer defaulting to what detection found (Enter accepts), and every
-/// typed answer validated against the same sets the manifest validates against. The prompt
-/// list and their order are a stability constraint, the rid answers default through the
-/// union rule's rid set [<see cref="Helpers.RidDefaults"/>], and an answer that would leave
-/// an executables target without a rid - or that would leave an executables target with
-/// tar.xz as its only archive format against rids tar.xz cannot be produced for - is refused
-/// at the prompt rather than at build time.
-/// Input that ends mid-question aborts the run with an explanatory error, so nothing is ever
-/// written from a half-answered questionnaire.
+/// projects to release, runtime identifiers, archive formats, and test projects, asked in
+/// that order. Every answer defaults to what detection found, and Enter accepts the default.
+/// Typed answers are checked against the same sets the manifest validates against. The
+/// prompt list and its order are fixed, and the rid answers default through the union rule
+/// [<see cref="Helpers.RidDefaults"/>]. An answer that would leave an executables target
+/// without a rid, or with tar.xz as its only format against a rid that cannot produce it,
+/// is refused at the prompt. Input that ends mid-question aborts the run with an error and
+/// writes nothing.
 /// </summary>
 internal static class InitInteractive
 {
@@ -129,13 +127,14 @@ internal static class InitInteractive
             CliOutput.ErrorWithoutHint(ridsError);
         }
 
-        // Question 4 of 5: the archive formats. The default mirrors what the non-interactive
-        // skeleton seeds: zip and tar.gz are the absent-key defaults, and tar.xz stays an
-        // explicit opt-in that is never defaulted to.
+        // Question 4 of 5: the archive formats. The default matches the skeleton the
+        // non-interactive path writes. zip and tar.gz are the absent-key defaults; tar.xz
+        // stays an explicit opt-in and is never defaulted to.
         const string archivesDefault = $"{ArchiveFormats.Zip}, {ArchiveFormats.TarGz}";
         const string archivesPrompt = $"{PromptPrefix}archive formats (comma-separated) [{archivesDefault}]:";
         string archivesHint =
-            $"  selectable: {string.Join(", ", ArchiveFormats.All)} - tar.xz is opt-in and never a default";
+            $"  selectable: {string.Join(", ", ArchiveFormats.All)} - tar.xz is opt-in and never a default; " +
+            "per-rid map forms exist, see docs/manifest-schema.md for details";
 
         string[] archives;
 
@@ -406,14 +405,12 @@ internal static class InitInteractive
     }
 
     /// <summary>
-    /// Parses the archive-format answer: every token must be a known format, <c>none</c>
-    /// stands alone (it means archive nothing), and at least one format is named. A lone
-    /// tar.xz answer is also refused when the chosen executables targets would carry it while
-    /// any chosen rid cannot produce tar.xz (Windows-class and portable <c>any-*</c> rids),
-    /// because that exact manifest shape fails the strict validation on the next run - the
-    /// prompt refuses it instead so the question can be answered again. A tar.xz answer beside
-    /// a usable format passes: its per-rid conflict there is a run-time warning, not a
-    /// validation failure.
+    /// Parses the archive-format answer. Every token must name a known format. <c>none</c>
+    /// stands alone and means archive nothing; at least one format is required. A lone
+    /// tar.xz answer is refused when a chosen executables target would carry it while any
+    /// chosen rid cannot produce it (Windows-family and portable <c>any-*</c> rids), because
+    /// that manifest shape fails validation on the next run. A tar.xz answer beside a usable
+    /// format passes; the build stage skips tar.xz for unsupported rids at run time.
     /// </summary>
     /// <param name="answer">The raw answer, already defaulted when Enter was pressed.</param>
     /// <param name="executablesChosen">Whether the targets question chose an executables target, the only target kind the answer is stamped onto.</param>

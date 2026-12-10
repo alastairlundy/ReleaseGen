@@ -16,7 +16,7 @@ Separately invoked stages therefore hand artifacts to each other by running from
 | Stage | Inputs | Outputs (under the invocation directory) |
 |-------|--------|------------------------------------------|
 | `init` | None; `--preset` seeds the manifest. Not part of the chained run. | `releasegen.json` in the current directory. |
-| `build` | Manifest targets and build section; `--preset` overrides `build.preset` per invocation. | `release/<rid>/<project-name>/` holds one target's publish binaries for that rid; `release/<project-name>-<rid>.zip` (or `.tar.gz`/`.tar.xz`) sits beside the per-rid folders for executables-kind targets. One archive per format the target resolves for that rid (absent `archiveFormats` resolves per rid class: zip for Windows-class and portable `any-*` rids, zip plus tar.gz for Unix-based rids). Package-kind-only targets produce no archives. |
+| `build` | Manifest targets and build section; `--preset` overrides `build.preset` per invocation. | `release/<rid>/<project-name>/` holds one target's publish binaries for that rid; `release/<project-name>-<rid>.zip` (or `.tar.gz`/`.tar.xz`) sits beside the per-rid folders for executables-kind targets. One archive per format the target resolves for that rid (absent `archiveFormats` resolves per rid OS family: zip for Windows-family and portable `any-*` rids, zip plus tar.gz for Unix-based rids). A rid-map form names exact rids; declared rids missing from it use those defaults. Package-kind-only targets produce no archives. |
 | `test` | The manifest's test section projects, or the current directory when none are listed. | None on disk. The test gate outcome is in-process state: a separately invoked `publish` consults the gate by running the test stage itself. |
 | `package` | Each target's declared package kinds. | `release/packages/lib/<project-name>/*.nupkg` for `lib-package`, `release/packages/tool/<project-name>/*.nupkg` for `tool-package`, plus any `.snupkg` pack emits beside them. The `executables` kind is the build stage's product and produces no package. |
 | `publish` | The `.nupkg` files under `release/packages/…` (the packaging stage's output), the manifest's `publish.sources` or the nuget.org default, and the API key from `--api-key` or the `NUGET_API_KEY` environment variable, delivered to the spawned push in its environment on SDKs from 10.0.300, as a `--api-key` argument on older ones. | None on disk. Push results are textual. The push list is collected from the artifact tree before the first push, so `publish` needs the tree present, not the stages re-run. |
@@ -27,8 +27,8 @@ A (target, rid) pair hands off a **set** of archives, not a single file: each re
 
 | Format | Written by | Reachable for |
 |--------|-----------|---------------|
-| `zip` | `System.IO.Compression.ZipFile` (in-box) | every rid class; the default for Windows-class and portable `any-*` rids |
-| `tar.gz` | `System.Formats.Tar` + `GZipStream` (in-box) | every rid class; part of the Unix-based rid default |
+| `zip` | `System.IO.Compression.ZipFile` (in-box) | every rid OS family; the default for Windows-family and portable `any-*` rids |
+| `tar.gz` | `System.Formats.Tar` + `GZipStream` (in-box) | every rid OS family; part of the Unix-based rid default |
 | `tar.xz` | `System.Formats.Tar` staged through the system `xz` binary | Unix-based rids only, opt-in |
 
 `tar.xz` is the one format that adds an environment dependency to the build stage: the machine

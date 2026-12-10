@@ -54,6 +54,13 @@ public class InitInteractiveTests
             // The prompt list and its order are a stability constraint.
             await AssertAskedInOrder(prompts.ToString());
 
+            // The hint points at the rid-map form in the schema docs, while the questionnaire
+            // itself only writes the flat list. No old grouping wording survives in the prompts.
+            await Assert.That(prompts.ToString()).Contains("per-rid map forms exist");
+            await Assert.That(prompts.ToString()).Contains("docs/manifest-schema.md");
+            await Assert.That(prompts.ToString().Contains("rid class", StringComparison.OrdinalIgnoreCase))
+                .IsFalse();
+
             Manifest manifest = Parse(workspace);
 
             await Assert.That(manifest.Build.Preset).IsNull();
@@ -71,6 +78,7 @@ public class InitInteractiveTests
                 .IsEquivalentTo([ArtifactKinds.Executables]);
             await Assert.That(manifest.Targets[0].ArchiveFormats.Formats)
                 .IsEquivalentTo([ArchiveFormats.Zip, ArchiveFormats.TarGz]);
+            await Assert.That(manifest.Targets[0].ArchiveFormats.PerRid).IsNull();
 
             await Assert.That(manifest.Test).IsNotNull();
             await Assert.That(manifest.Test.Projects)

@@ -27,9 +27,9 @@ using ReleaseGenLib.Exceptions;
 /// (absence means preset none). <c>--interactive</c> opts into the five-question questionnaire
 /// that writes the tailored shape instead, refused outright where stdin is not a console. Both
 /// write paths parse and validate the composed manifest through the same strict loader the
-/// stages use before it reaches disk, so a validation failure writes nothing and exits 1. An
-/// existing manifest is refused with exit code 1 unless <c>--overwrite</c> is passed. Init is
-/// a one-shot command and takes no part in the chained run.
+/// stages use. A validation failure writes nothing and exits 1. An existing manifest is refused
+/// with exit code 1 unless <c>--overwrite</c> is passed. Init is a one-shot command and takes
+/// no part in the chained run.
 /// </summary>
 public sealed class InitCommand : Command
 {
@@ -168,10 +168,10 @@ public sealed class InitCommand : Command
 
                 string manifestContents = ComposeSkeleton(preset, targets, runtimeIdentifiers, testProjects);
 
-                // Belt and braces before the write action: the composed content must clear the same
-                // strict parse and validation the stages run, so init can never write a manifest
-                // the next run would refuse - the questionnaire's guards answer to the same sets,
-                // but neither they nor detection are trusted on their own.
+                // Two independent checks before the write action: the composed content must
+                // clear the same strict parse and validation the stages run, so init cannot
+                // write a manifest the next run would refuse. The questionnaire's guards use
+                // the same sets, but neither they nor detection are trusted on their own.
                 try
                 {
                     Manifest composed = manifestLoader.Parse(manifestContents);
@@ -257,10 +257,9 @@ public sealed class InitCommand : Command
 
     /// <summary>
     /// The post-write aftercare note: where the written content lives, the next step
-    /// (<c>releasegen run</c>, with the dry-run rehearsal beside it), and the two notes that
-    /// keep first-run surprises down - the single-file rules and the per-rid archive defaults.
-    /// Both write paths pass their own counts, so the note describes what this run actually
-    /// wrote - detected seeds or questionnaire answers.
+    /// (<c>releasegen run</c>, with the dry-run rehearsal beside it), and two notes that
+    /// cover the single-file rules and the per-rid archive defaults. Both write paths pass
+    /// their own counts, so the note describes the targets and test projects this run wrote.
     /// </summary>
     /// <param name="manifestFile">The manifest just written.</param>
     /// <param name="root">The directory init scanned.</param>
@@ -282,7 +281,7 @@ public sealed class InitCommand : Command
             "init: single-file: the OS defaults stay in force (Unix-based OSes always, Windows only where the target's archive format is zip); 'build.singleFile': false opts out.");
 
         CliOutput.Note(
-            "init: archive: an absent 'archiveFormats' key resolves per rid class - zip for Windows-class and any-* rids, zip plus tar.gz for Unix-based rids - and 'tar.xz' is opt-in. Seeded executable targets carry that default set as an explicit list.");
+            "init: archive: an absent 'archiveFormats' key resolves per rid OS family - zip for Windows-family and any-* rids, zip plus tar.gz for Unix-based rids - and 'tar.xz' is opt-in. Seeded executable targets carry that default set as an explicit list.");
     }
 
     /// <summary>
@@ -321,7 +320,7 @@ public sealed class InitCommand : Command
             jsonBuilder.Append("\"kinds\": [").AppendJoin(", ", target.Kinds.Select(Json)).Append(']');
 
             // Only executables-kind targets carry the key: package kinds are never archived,
-            // and the explicit list makes the rid-class default visible in the file.
+            // and the explicit list makes the rid OS family default visible in the file.
             if (target.ArchiveFormats.Formats.Length > 0)
             {
                 jsonBuilder.Append(", \"archiveFormats\": [")
