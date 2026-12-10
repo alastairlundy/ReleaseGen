@@ -162,12 +162,14 @@ public sealed class ManifestLoader : IManifestLoader
     /// a usable archive, a declared executables kind agrees with the evaluated OutputType, and a
     /// declared tool-package kind agrees with the expanded PackAsTool property. Every declared
     /// Stage timeout must fall within the cap, and the build section's archive timeout within its
-    /// smaller cap; risky-but-legal Stage values only emit advisory warnings. The build stage
-    /// resolves absent-key defaults, so validation leaves those keys untouched.
+    /// smaller cap; risky-but-legal Stage values only emit advisory warnings. A declared archive
+    /// name template uses only known tokens and carries <c>{rid}</c> when the Manifest declares
+    /// more than one rid. The build stage resolves absent-key defaults, so validation leaves
+    /// those keys untouched.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <param name="manifestFile">The manifest file, for resolving the targets' relative project paths.</param>
-    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
+    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -190,6 +192,14 @@ public sealed class ManifestLoader : IManifestLoader
                 {
                     throw new ManifestException($"Manifest validation failed: the target '{target.Project}' declares unknown artifact kind '{kind}'. Known kinds: {string.Join(", ", ArtifactKinds.All)}.");
                 }
+            }
+
+            if (target.ArchiveName is { } archiveName)
+            {
+                // One template per target is checked against the Manifest's rid count here at
+                // load time; the build stage only ever resolves an already-validated template.
+                ArchiveNameTemplate.Validate(
+                    archiveName, manifest.Build.RuntimeIdentifiers.Length, target.Project);
             }
 
             ValidateArchiveFormats(target, target.ArchiveFormats.Formats);

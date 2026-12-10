@@ -34,4 +34,15 @@ public sealed class ManifestTarget
     [JsonPropertyName("archiveFormats")]
     [JsonConverter(typeof(ArchiveFormatsConverter))]
     public ArchiveFormatsSpec ArchiveFormats { get; set; } = new();
+
+    /// <summary>
+    /// The token template for this target's archive name stems (no extension): <c>{project}</c>
+    /// is the project file name without its extension and <c>{rid}</c> is the runtime identifier.
+    /// The extension always comes from the resolved archive format. Absent (null) means the
+    /// default <c>{project}-{rid}</c>. One template applies to every (rid, format) pair of the
+    /// target; a template omitting <c>{rid}</c> fails validation when the Manifest declares more
+    /// than one rid, because those rids would collide on one archive path.
+    /// </summary>
+    [JsonPropertyName("archiveName")]
+    public string? ArchiveName { get; set; }
 }

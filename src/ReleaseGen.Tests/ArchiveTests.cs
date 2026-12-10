@@ -571,6 +571,102 @@ public class ArchiveTests
         });
     }
 
+    [Test]
+    public async Task A_declared_archive_name_renames_every_rid_and_format_archive()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveName": "{rid}-{project}-release" } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+
+            // One template covers each (rid, format) pair. The format supplies the extension.
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "win-x64-Alpha-release.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "linux-x64-Alpha-release.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "linux-x64-Alpha-release.tar.gz"))).IsTrue();
+
+            // No archive keeps the fixed default stem.
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.zip"))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.tar.gz"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task A_dry_run_plans_the_templated_archive_name()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveName": "{project}-{rid}-release", "archiveFormats": "zip" } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build", "--dry-run");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            await Assert.That(console).Contains("Alpha-win-x64-release.zip");
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    public async Task A_stale_renamed_archive_is_removed_on_a_rerun()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveName": "{project}-{rid}-release", "archiveFormats": "zip" } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        // Only zip is produced now. The stale tar.gz is gone, so cleanup used the renamed stem
+        // across every stale extension.
+        workspace.WriteFile("release/Alpha-win-x64-release.tar.gz", "stale");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64-release.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64-release.tar.gz"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task A_stale_default_named_archive_is_removed_on_a_rerun()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip" } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        workspace.WriteFile("release/Alpha-win-x64.tar.gz", "stale");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.tar.gz"))).IsFalse();
+        });
+    }
+
     /// <summary>
     /// Runs one fake-published build (a recording invoker that materializes each <c>-o</c>
     /// output folder) against the workspace's executables-kind manifest, and returns the single

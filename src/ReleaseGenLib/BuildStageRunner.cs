@@ -17,13 +17,15 @@ using Models;
 /// <para>
 /// Output layout, all under the invocation directory:
 /// <c>release/&lt;rid&gt;/&lt;project-name&gt;/</c> holds one target's publish binaries for that
-/// rid, and <c>release/&lt;project-name&gt;-&lt;rid&gt;.zip|.tar.gz|.tar.xz</c> sits beside the per-rid
-/// folders as that folder's archive. Each (target, rid) resolves its formats from the
-/// <c>archiveFormats</c> key: the rid's entry when the key is rid-keyed, the declared list
-/// when it is a string or list, or the rid OS family defaults when the key is absent or
-/// omits that rid. Windows-family and portable <c>any-*</c> rids default to zip, and
-/// Unix-based rids default to zip plus tar.gz. The build stage writes one archive per
-/// resolved format per (target, rid). Package-kind-only targets are never archived.
+/// rid, and its archive sits beside the per-rid folders under <c>release/</c>. Each (target, rid)
+/// resolves its formats from the <c>archiveFormats</c> key: the rid's entry when the key is
+/// rid-keyed, the declared list when it is a string or list, or the rid OS family defaults when
+/// the key is absent or omits that rid. Windows-family and portable <c>any-*</c> rids default to
+/// zip, and Unix-based rids default to zip plus tar.gz. The build stage writes one archive per
+/// resolved format per (target, rid). It resolves the archive stem from the target's
+/// <c>archiveName</c> token template (default <c>{project}-{rid}</c>) once per (target, rid) and
+/// uses that stem for every format of the pair and for stale cleanup. The format supplies the
+/// extension. Package-kind-only targets are never archived.
 /// </para>
 ///
 /// <para>
@@ -148,6 +150,15 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 DirectoryInfo outputDirectory =
                     new(Path.Combine(request.OutputRoot.FullName, rid, projectName));
 
+                // The build stage resolves the stem from the target's template (or the default)
+                // once here for this (target, rid). Every format of the pair and stale cleanup
+                // use that stem, so renamed and default names both clean up correctly. The format
+                // supplies the extension. The template never does.
+                string archiveStem = Path.Combine(
+                    request.OutputRoot.FullName,
+                    ArchiveNameTemplate.Resolve(
+                        target.ArchiveName ?? ArchiveNameTemplate.Default, projectName, rid));
+
                 // Deterministic local output: a previous run's stale folder or archive must not
                 // leak into this run's binaries (the release/ tree is ours to manage).
                 // Writes only in a real run - the dry-run report leaves the tree untouched.
@@ -159,11 +170,9 @@ public sealed class BuildStageRunner : IBuildStageRunner
                         Directory.Delete(outputDirectory.FullName, recursive: true);
                     }
 
-                    // Remove any stale archive for this (target, rid), regardless of the format
-                    // a previous run may have used, so switching archive formats never leaves an
-                    // orphaned file beside the new one.
-                    string archiveStem = Path.Combine(
-                        request.OutputRoot.FullName, $"{projectName}-{rid}");
+                    // Remove any stale archive for this (target, rid) under the resolved stem,
+                    // regardless of the format a previous run used, so switching formats leaves
+                    // no orphaned file beside the new one.
                     foreach (string staleExtension in StaleArchiveExtensions)
                     {
                         string stalePath = archiveStem + staleExtension;
@@ -249,9 +258,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             continue;
                         }
 
-                        FileInfo archiveFile = new(Path.Combine(
-                            request.OutputRoot.FullName,
-                            $"{projectName}-{rid}{ArchiveExtension(archiveFormat)}"));
+                        FileInfo archiveFile = new(archiveStem + ArchiveExtension(archiveFormat));
 
                         // The archiver re-checks at run time that the publish output folder
                         // exists; the plan reports that guard as conditional.

@@ -598,6 +598,76 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task Archive_name_parses_to_the_declared_template()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{rid}-{project}-release" } ] }""");
+
+        await Assert.That(manifest.Targets[0].ArchiveName).IsEqualTo("{rid}-{project}-release");
+    }
+
+    [Test]
+    public async Task An_absent_archive_name_parses_to_null()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"] } ] }""");
+
+        // Null tells the build stage to resolve the default '{project}-{rid}' template.
+        await Assert.That(manifest.Targets[0].ArchiveName).IsNull();
+    }
+
+    [Test]
+    public async Task An_unknown_archive_name_token_fails_validation_naming_the_key_and_token()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{project}-{target}" } ] }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("{target}");
+        await Assert.That(exception.Message).Contains("{project}, {rid}");
+    }
+
+    [Test]
+    public async Task An_archive_name_without_rid_fails_validation_for_a_multi_rid_target()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{project}-release" } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // The error names the target, the key, and the fix. Two rids would collide on one path.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("{rid}");
+        await Assert.That(exception.Message).Contains("collide");
+        await Assert.That(exception.Message).Contains("Fix:");
+    }
+
+    [Test]
+    public async Task An_archive_name_without_rid_validates_for_a_single_rid_target()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{project}-release" } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        _loader.Validate(manifest, ManifestFileAtTemp());
+    }
+
+    [Test]
+    public async Task The_resolver_substitutes_known_tokens_without_an_extension()
+    {
+        await Assert.That(
+                ArchiveNameTemplate.Resolve(ArchiveNameTemplate.Default, "Alpha", "win-x64"))
+            .IsEqualTo("Alpha-win-x64");
+        await Assert.That(
+                ArchiveNameTemplate.Resolve("{rid}-{project}-release", "Alpha", "linux-x64"))
+            .IsEqualTo("linux-x64-Alpha-release");
+    }
+
+    [Test]
     public async Task Executable_kind_disagreeing_with_the_evaluated_output_type_fails_validation()
     {
         StubProjectInfoProvider provider = new("Library");

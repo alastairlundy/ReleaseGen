@@ -12,10 +12,10 @@ using Models;
 /// Creates the per-(target, rid) release archives: zip and tar.gz by default per the rid OS
 /// family via System.IO.Compression.ZipFile and System.Formats.Tar plus GZipStream, tar.xz as an
 /// explicit opt-in whose compression is the system <c>xz</c> binary rather than a managed
-/// stream, and none to leave the per-rid folder unarchived. Archives are written beside
-/// the per-rid folder under the local output root and are never uploaded. The tar and gzip
-/// APIs are in-box for net10.0, so no package is added; tar.xz adds no package either, only
-/// a dependency on the machine's toolchain.
+/// stream, and none to leave the per-rid folder unarchived. The caller supplies each concrete
+/// archive path under the local output root. This type holds no naming logic. Archives are never
+/// uploaded. The tar and gzip APIs are in-box for net10.0, so no package is added; tar.xz adds
+/// no package either, only a dependency on the machine's toolchain.
 /// </summary>
 public class BuildArchiver : IBuildArchiver
 {
@@ -56,7 +56,7 @@ public class BuildArchiver : IBuildArchiver
     /// An existing archive file is replaced.
     /// </summary>
     /// <param name="sourceDirectory">The per-rid output folder to archive (its project-name folder under the rid folder).</param>
-    /// <param name="archiveFile">The archive file to create beside the per-rid folder.</param>
+    /// <param name="archiveFile">The concrete archive file to write, named by the caller.</param>
     /// <param name="format">One of <see cref="ArchiveFormats.All"/>.</param>
     /// <param name="cancellationToken"></param>
     /// <param name="exitConfiguration">The bound for the <c>xz</c> child; null uses the 600-second default.</param>
@@ -99,8 +99,8 @@ public class BuildArchiver : IBuildArchiver
 
         if (string.Equals(format, ArchiveFormats.Zip, StringComparison.OrdinalIgnoreCase))
         {
-            // The archive is named <project-name>-<rid>.zip, so the per-rid project folder
-            // itself does not need to wrap the entries.
+            // The caller names the archive file. The entries sit at the archive root, with no
+            // wrapping project folder.
             await ZipFile.CreateFromDirectoryAsync(
                     sourceDirectory.FullName, archiveFile.FullName, CompressionLevel.Optimal, includeBaseDirectory: false,
                     cancellationToken: cancellationToken)
@@ -164,8 +164,8 @@ public class BuildArchiver : IBuildArchiver
         CancellationToken cancellationToken,
         ProcessExitConfiguration? exitConfiguration)
     {
-        // Staged beside the archive so the final move stays on one volume; the doubled suffix
-        // can never be mistaken for a real artifact ("<project>-<rid>.tar.xz.tar.xz").
+        // Staged beside the archive so the final move stays on one volume. The doubled suffix
+        // keeps a staged file distinct from a real archive.
         string stagedTar = archiveFile.FullName + ".tar";
         string stagedXz = stagedTar + ".xz";
 
