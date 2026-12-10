@@ -90,3 +90,7 @@ your contribution under MPL-2.0.
 
 Use GitHub Issues for bugs and feature requests. Triage labels follow the roles
 documented in `docs/agents/triage-labels.md`.
+
+**Security vulnerabilities do not go in GitHub Issues.** Do not open a public
+issue or pull request for one. Report it privately to the maintainer instead.
+The maintainer can then investigate and fix it before public disclosure.
