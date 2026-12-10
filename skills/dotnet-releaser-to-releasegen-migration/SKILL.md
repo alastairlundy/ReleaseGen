@@ -91,9 +91,10 @@ names its completion signal.
    `releasegen.json` at the repository root. Follow the Manifest's rules inline:
    RIDs go to `build.runtimeIdentifiers`; build flags resolve to one of the four
    presets (`aot`, `ready-to-run`, `trimming-only`, `framework-dependent`) or preset
-   `none` plus explicit per-key overrides; `zip`/`tar.gz` map to `archiveFormats`;
-   NuGet builds become targets declaring `lib-package` or `tool-package`; publish
-   targets become `publish.sources`; test projects become `test.projects`. Never
+   `none` plus explicit per-key overrides; `zip`/`tar.gz` map to `archiveFormats`,
+   using a rid-keyed object when formats differ per RID; NuGet builds become targets
+   declaring `lib-package` or `tool-package`; publish targets become
+   `publish.sources`; test projects become `test.projects`. Never
    write a secret into the Manifest. Never invent keys that fail the strict parse.
    When a source key is absent from the mapping table, prefer asking the user over
    guessing. Completion: `releasegen.json` exists at the repository root.
@@ -140,8 +141,10 @@ names its completion signal.
 
 - `tar.xz` is opt-in only and never produced for `win-*` or `any-*` RIDs; a target
   declaring it as its only format fails validation for such RIDs.
-- Absent `archiveFormats` resolves per RID class (Windows-class: `zip`; Unix-based:
-  `zip`, `tar.gz`); an explicit key overrides for every RID of the target.
+- Absent `archiveFormats` resolves per rid OS family (Windows-family and portable
+  `any-*`: `zip`; Unix-based: `zip`, `tar.gz`). An explicit list overrides every RID of
+  the target; a rid-keyed object overrides only the exact rids it names, and declared
+  rids missing from the map fall back to the defaults above.
 - A target declaring `executables` whose project evaluates to a library output fails
   Manifest validation; `tool-package` requires the expanded `PackAsTool=true`, and
   ReleaseGen reads expanded MSBuild properties, so the project files stay authoritative.

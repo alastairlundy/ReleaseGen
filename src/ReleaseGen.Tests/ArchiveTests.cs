@@ -12,13 +12,13 @@ using ReleaseGenLib.Abstractions;
 using ReleaseGenLib.Models;
 
 /// <summary>
-/// Archive creation: zip is the executable-kind default, tar.gz and none are the declared
-/// opt-outs, an absent key resolves per rid class (zip on Windows-class and any-* rids, zip plus
-/// tar.gz on Unix-based rids), tar.xz skips Windows-class and any-* rids with one warning each,
-/// package kinds never archive, archives replace any stale file, and an unknown format
-/// fails naming the known set. Output stays local under <c>release/</c>. The command-level
-/// tests drive the build stage through the test's own DI container; the pure archive tests need
-/// neither injected service.
+/// Archive creation: zip is the executable-kind default, tar.gz and none are declared
+/// options, an absent key resolves per rid OS family (zip on Windows-family and any-* rids,
+/// zip plus tar.gz on Unix-based rids), a rid-keyed map chooses formats per rid, tar.xz skips
+/// Windows-family and any-* rids with one warning each, package kinds never archive, archives
+/// replace any stale file, and an unknown format fails naming the known set. Output stays
+/// local under <c>release/</c>. The command-level tests drive the build stage through the
+/// test's own DI container; the pure archive tests need neither injected service.
 /// </summary>
 [ReleaseGenDi]
 public class ArchiveTests
@@ -106,9 +106,9 @@ public class ArchiveTests
     }
 
     [Test]
-    public async Task The_absent_key_resolves_per_rid_class()
+    public async Task The_absent_key_resolves_per_rid_os_family()
     {
-        // Windows-class and the portable any-* rids default to zip alone regardless of host
+        // Windows-family and portable any-* rids default to zip alone regardless of host
         // OS; Unix-based rids default to zip plus tar.gz; tar.xz is never a default.
         await Assert.That(ArchiveFormats.DefaultsFor("win-x64"))
             .IsEquivalentTo([ArchiveFormats.Zip]);
@@ -123,7 +123,7 @@ public class ArchiveTests
     }
 
     [Test]
-    public async Task The_tar_xz_eligibility_rule_follows_the_rid_class()
+    public async Task The_tar_xz_eligibility_rule_follows_the_rid_os_family()
     {
         await Assert.That(ArchiveFormats.SupportsTarXz("win-x64")).IsFalse();
         await Assert.That(ArchiveFormats.SupportsTarXz("any-x64")).IsFalse();
@@ -203,13 +203,114 @@ public class ArchiveTests
 
             string releaseRoot = Path.Combine(workspace.Root, "release");
 
-            // Windows-class rid: the zip-only default produces exactly one archive.
+            // Windows-family rid: the zip-only default produces exactly one archive.
             await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsTrue();
             await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.tar.gz"))).IsFalse();
 
             // Unix-based rid: zip plus tar.gz, one archive per default format.
             await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.zip"))).IsTrue();
             await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.tar.gz"))).IsTrue();
+        });
+    }
+
+    [Test]
+    public async Task A_rid_map_produces_exactly_the_mapped_formats_per_rid()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "zip", "linux-x64": "tar.gz" } } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+
+            // Each rid writes its mapped format alone; the other format stays absent.
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.tar.gz"))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.tar.gz"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.zip"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task A_rid_absent_from_the_map_gets_the_rid_os_family_defaults()
+    {
+        // The map declares only win-x64. The unlisted rids fall back to their rid OS family
+        // defaults: zip plus tar.gz on a Unix-based rid, zip alone on a portable any-* rid.
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "zip" } } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64", "any-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.tar.gz"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-any-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-any-x64.tar.gz"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task An_empty_list_for_one_rid_fails_the_build_before_any_publish()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": [] } } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            // Validation rejects the empty entry. The error names the target, the rid,
+            // and 'none' as the fix. Nothing publishes.
+            await Assert.That(console).Contains("src/Alpha/Alpha.csproj");
+            await Assert.That(console).Contains("'win-x64'");
+            await Assert.That(console).Contains("'none'");
+            await Assert.That(console.Contains("outside the bounds", StringComparison.Ordinal)).IsFalse();
+            await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task None_for_one_rid_in_the_map_archives_nothing_for_that_rid()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": "none", "linux-x64": "zip" } } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+
+            // The win-x64 publish still runs. It writes no archive. The linux-x64 zip
+            // still archives.
+            await Assert.That(Directory.Exists(Path.Combine(releaseRoot, "win-x64", "Alpha"))).IsTrue();
+            await Assert.That(Directory.GetFiles(releaseRoot, "Alpha-win-x64*").Length).IsEqualTo(0);
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-linux-x64.zip"))).IsTrue();
         });
     }
 
@@ -240,6 +341,38 @@ public class ArchiveTests
             await Assert.That(console).Contains("win-arm64");
 
             // The usable format still archives; the skipped one writes nothing.
+            string releaseRoot = Path.Combine(workspace.Root, "release");
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-arm64.zip"))).IsTrue();
+            await Assert.That(Directory.GetFiles(releaseRoot, "*.tar.xz").Length).IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    public async Task Tar_xz_is_skipped_per_mapped_rid_with_one_warning_each()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": { "win-x64": ["zip", "tar.xz"], "win-arm64": ["zip", "tar.xz"] } } ], "build": { "runtimeIdentifiers": ["win-x64", "win-arm64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            // One warning per mapped (target, rid) pair that cannot produce tar.xz, and no
+            // tar.xz file. The usable mapped format still archives.
+            string marker = "skips archive format 'tar.xz'";
+            await Assert.That(console.Split(marker).Length - 1).IsEqualTo(2);
+            await Assert.That(console).Contains("win-x64");
+            await Assert.That(console).Contains("win-arm64");
+
             string releaseRoot = Path.Combine(workspace.Root, "release");
             await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-x64.zip"))).IsTrue();
             await Assert.That(File.Exists(Path.Combine(releaseRoot, "Alpha-win-arm64.zip"))).IsTrue();

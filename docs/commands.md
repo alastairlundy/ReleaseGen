@@ -94,7 +94,7 @@ When detection fails outright (or finds no projects at all), init writes today's
 1. **build preset.** the known preset set (`aot`, `ready-to-run`, `trimming-only`, `framework-dependent`, `none`), defaulting to `--preset`'s value or `none`. An unknown answer is refused and the question is asked again.
 2. **projects to release.** the detected projects, listed and numbered, defaulting to all of them. Enter comma-separated numbers to keep a subset, or `none` to release nothing; a number outside the listing is refused rather than dropped.
 3. **runtime identifiers.** written to `build.runtimeIdentifiers`. The default is the rid set below; `none` clears it, except that a selection including an `executables` target must keep at least one rid, and an answer without one is refused at the prompt.
-4. **archive formats.** written to each chosen `executables` target's `archiveFormats`. Defaults to `zip, tar.gz` (the absent-key default set made explicit); `tar.xz` is offered but stays opt-in and never a default; `none` means archive nothing and cannot be combined with other formats. A lone `tar.xz` answer is refused when the chosen rids include rids tar.xz cannot be produced for (Windows-class and `any-*`), so the questionnaire never writes a manifest validation would reject. Targets without an `executables` kind get no key, as on the default path.
+4. **archive formats.** written to each chosen `executables` target's `archiveFormats`. Defaults to `zip, tar.gz` (the absent-key default set made explicit); `tar.xz` is offered but stays opt-in and never a default; `none` means archive nothing and cannot be combined with other formats. The hint notes that rid-map forms exist, with details in the [manifest schema](manifest-schema.md#targets-entries), but the questionnaire always writes the flat list and never a rid map. A lone `tar.xz` answer is refused when the chosen rids include rids tar.xz cannot be produced for (Windows-family and `any-*`), so the questionnaire never writes a manifest validation would reject. Targets without an `executables` kind get no key, as on the default path.
 5. **test projects.** the detected test projects, numbered and defaulting to all of them. `none` omits the `test` section entirely, keeping the gate's warn-and-pass default.
 
 An answer that does not parse prints the reason, and the same question is asked again; stdin ending before the fifth answer aborts with an explanatory error and writes nothing. Both write paths, the detected skeleton and the questionnaire's answers, parse and validate the composed manifest through the same strict loader the stages use before it reaches disk, so a validation failure writes nothing and exits 1. The questions themselves print even under `--quiet`. They are the interaction, while init's notes stay suppressed. Without the flag, no question is ever asked: the default path stays non-interactive.
@@ -115,7 +115,7 @@ A successful write ends with a note naming where the seeded content lives (the `
 ## `build`
 
 Builds release binaries. The stage runs `dotnet publish -c Release -r <rid>` once per target per declared runtime identifier, writing each (target, rid) publish to `release/<rid>/<project-name>/`, and attaching one archive per (target, rid) for each resolved format (`release/<project-name>-<rid>.zip`,
-`.tar.gz`, or `.tar.xz`). With no `archiveFormats` key the default set resolves per rid class: zip for Windows-class and portable `any-*` rids, zip plus tar.gz for Unix-based rids. `tar.xz` is opt-in and never a default. Output stays local, and nothing is uploaded.
+`.tar.gz`, or `.tar.xz`). With no `archiveFormats` key the default set resolves per rid OS family: zip for Windows-family and portable `any-*` rids, zip plus tar.gz for Unix-based rids. A rid-map form can set formats for exact rids; declared rids missing from the map keep the defaults above. `tar.xz` is opt-in and never a default. Output stays local, and nothing is uploaded.
 
 ```
 releasegen build [--preset <name>] [--rids <rids>] [--timeout <seconds>] [--archive-timeout <seconds>] [--dry-run] [--verbose]
@@ -130,10 +130,10 @@ releasegen build [--preset <name>] [--rids <rids>] [--timeout <seconds>] [--arch
 | `--dry-run` | Prints each publish and archive the stage would run, writes nothing under `release/`, and exits on Manifest and command-line validation. See [Dry run](#dry-run). |
 | `--verbose` | Shows each publish's command line, its raw output, and its cause line during a real run. Errors print without the hint line. Cannot be combined with `--quiet`. See [Verbose](#verbose). |
 
-A `tar.xz` entry never produces an archive for a Windows-class (`win-*`) or portable (`any-*`) rid. When `tar.xz` is declared alongside another format, the stage skips it for each such rid and prints one warning per skipped (target, rid) pair:
+A `tar.xz` entry never produces an archive for a Windows-family (`win-*`) or portable (`any-*`) rid. When `tar.xz` is declared alongside another format, the stage skips it for each such rid and prints one warning per skipped (target, rid) pair:
 
 ```
-warning: build: target '<project>' with runtime identifier '<rid>' skips archive format 'tar.xz': tar.xz cannot be produced for Windows-class or portable (any-*) runtime identifiers.
+warning: build: target '<project>' with runtime identifier '<rid>' skips archive format 'tar.xz': tar.xz cannot be produced for Windows-family or portable (any-*) runtime identifiers.
 ```
 
 A target whose only declared format is `tar.xz` fails manifest validation before any publish runs when the Manifest declares those rids. The error names the target, the conflicting rids, and the fix. See the [manifest schema](manifest-schema.md).
