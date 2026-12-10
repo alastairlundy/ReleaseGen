@@ -15,7 +15,9 @@ using CliInvoke.Core.Exceptions;
 /// The test stage: <c>dotnet test</c> on the projects the manifest's test section names, or
 /// once from the current directory when it lists none. A declared section that exits nonzero
 /// fails the stage and returns 1, so a chained run aborts before publish; a manifest with no
-/// test section warns and returns 0. <c>--dry-run</c> prints the plan and writes nothing.
+/// test section warns and returns 0. Each invocation passes <c>-c Release</c>. The gate runs the
+/// Release configuration of the test projects. <c>--dry-run</c> prints the plan and writes
+/// nothing.
 /// A real run under <c>--verbose</c> shows the command line, raw output, and cause line;
 /// <c>--quiet</c> with <c>--verbose</c> fails before the stage starts. <c>--timeout &lt;seconds&gt;</c>
 /// overrides the test Stage's bound for this invocation only. The stage records its gate
@@ -158,7 +160,7 @@ public sealed class TestCommand : Command
         {
             // Cwd fallback: the section names no projects, so run from the current directory.
             return await RunDotnetTestAsync(
-                ["test"], Environment.CurrentDirectory, project: null, runMode, cancellationToken).ConfigureAwait(true);
+                ["test", "-c", "Release"], Environment.CurrentDirectory, project: null, runMode, cancellationToken).ConfigureAwait(true);
         }
 
         foreach (string project in projects)
@@ -166,7 +168,7 @@ public sealed class TestCommand : Command
             FileInfo projectFile = _manifestLoader.ResolveProjectFile(project, manifestDirectory);
 
             int exitCode = await RunDotnetTestAsync(
-                    ["test", projectFile.FullName], manifestDirectory, project, runMode, cancellationToken)
+                    ["test", projectFile.FullName, "-c", "Release"], manifestDirectory, project, runMode, cancellationToken)
                 .ConfigureAwait(true);
 
             if (exitCode != 0)

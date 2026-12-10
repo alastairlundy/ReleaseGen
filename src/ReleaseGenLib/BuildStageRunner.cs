@@ -270,14 +270,14 @@ public sealed class BuildStageRunner : IBuildStageRunner
                     }
                 }
 
+                DirectoryInfo debugOutputDirectory = new(Path.Combine(
+                    request.OutputRoot.FullName, DebugOutputDirectoryName, rid, projectName));
+
                 if (manifest.Build.Debug)
                 {
                     // Debug output stays under its own subtree so the Release tree handed to
                     // later stages keeps only Release binaries and archives. No archive step
                     // follows this pass, and the package stage reads the Release tree alone.
-                    DirectoryInfo debugOutputDirectory = new(Path.Combine(
-                        request.OutputRoot.FullName, DebugOutputDirectoryName, rid, projectName));
-
                     if (request.RunMode == StageRunMode.Execute)
                     {
                         RemoveFolderIfPresent(debugOutputDirectory);
@@ -287,6 +287,13 @@ public sealed class BuildStageRunner : IBuildStageRunner
                             request, plannedCommandRunner, projectFile, target, rid,
                             DebugConfiguration, debugOutputDirectory, switches, cancellationToken)
                         .ConfigureAwait(false);
+                }
+                else if (request.RunMode == StageRunMode.Execute)
+                {
+                    // A Release-only run removes the Debug output that an earlier
+                    // debug-enabled run produced for this (target, rid). Stale Debug
+                    // binaries must not remain in the tree.
+                    RemoveFolderIfPresent(debugOutputDirectory);
                 }
             }
         }

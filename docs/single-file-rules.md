@@ -6,7 +6,7 @@ surfaces the .NET SDK's incompatible-API diagnostics. ReleaseGen performs no IL-
 ## When single-file applies
 
 - For the four named [build presets](presets.md), single-file defaults **on** on Unix-based OSes, and **on Windows only when that RID's resolved archive format is zip**, declared through
-  the target's `archiveFormats` key (a list counts when it carries `zip` anywhere), or defaulted to zip. The absent-key default resolves per rid OS family: zip for Windows-family and portable `any-*` rids; zip plus tar.gz for Unix-based rids. Every default set includes zip, so an undeclared key is always zip-archived. See the [manifest schema](manifest-schema.md).
+  the target's `archiveFormats` key (a list counts when it carries `zip` anywhere), or defaulted to zip. The absent-key default resolves per RID OS family: zip for Windows-family and portable `any-*` RIDs; zip plus tar.gz for Unix-based RIDs. Every default set includes zip, so an undeclared key is always zip-archived. See the [manifest schema](manifest-schema.md).
 - Archiving is opt-out, not opt-in: a target with no `archiveFormats` key still archives by the per-RID defaults above, and each declared format produces one archive per (target, RID). The single-file tie-in only asks whether any of those formats is zip.
 - Preset `none` contributes no implicit single-file switch; the project file's own `PublishSingleFile` setting stays authoritative.
 - The `build.singleFile` key in the Manifest is the opt-out: `"singleFile": false` disables the defaults; `"singleFile": true` forces them on. The explicit key always wins over the OS rules.

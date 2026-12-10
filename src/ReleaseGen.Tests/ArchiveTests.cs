@@ -996,6 +996,50 @@ public class ArchiveTests
         });
     }
 
+    [Test]
+    public async Task Turning_debug_off_removes_the_stale_debug_output_from_an_earlier_run()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"] } ], "build": { "runtimeIdentifiers": ["win-x64"], "debug": true }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        string debugFolder = Path.Combine(workspace.Root, "release", "debug", "win-x64", "Alpha");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(2);
+            await Assert.That(File.Exists(Path.Combine(debugFolder, "publish-output.txt"))).IsTrue();
+
+            workspace.WriteManifest(
+                """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"] } ], "build": { "runtimeIdentifiers": ["win-x64"], "debug": false }, "publish": { "sources": [] } }""");
+
+            // A dry run writes nothing, so the stale Debug folder survives the plan.
+            exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build", "--dry-run");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(2);
+            await Assert.That(Directory.Exists(debugFolder)).IsTrue();
+
+            exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(3);
+            await Assert.That(RecordingProcessInvoker.Render(_invoker.Invocations[2]))
+                .Contains("-c Release");
+            await Assert.That(Directory.Exists(debugFolder)).IsFalse();
+            await Assert.That(File.Exists(
+                Path.Combine(workspace.Root, "release", "win-x64", "Alpha", "publish-output.txt")))
+                .IsTrue();
+        });
+    }
+
     /// <summary>
     /// Runs one fake-published build (a recording invoker that materializes each <c>-o</c>
     /// output folder) against the workspace's executables-kind manifest, and returns the single

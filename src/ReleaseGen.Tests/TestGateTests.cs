@@ -60,6 +60,38 @@ public class TestGateTests
     }
 
     [Test]
+    public async Task The_test_stage_passes_the_Release_configuration_for_named_and_cwd_runs()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            workspace.WriteManifest(
+                """{ "targets": [], "test": { "projects": ["src/Lib.Tests/Lib.Tests.csproj"] } }""");
+
+            int exitCode = await CliHarness.InvokeAsync(
+                new TestCommand(_manifestLoader, _invoker), "test");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(1);
+            await Assert.That(RecordingProcessInvoker.Render(_invoker.Invocations[0]))
+                .Contains("-c Release");
+
+            workspace.WriteManifest(
+                """{ "targets": [], "test": { "projects": [] } }""");
+
+            exitCode = await CliHarness.InvokeAsync(
+                new TestCommand(_manifestLoader, _invoker), "test");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(2);
+            await Assert.That(RecordingProcessInvoker.Render(_invoker.Invocations[1]))
+                .Contains("-c Release");
+            await Assert.That(_invoker.Invocations[1].WorkingDirectoryPath).IsEqualTo(workspace.Root);
+        });
+    }
+
+    [Test]
     public async Task A_blocked_gate_stops_publish_before_any_push()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
