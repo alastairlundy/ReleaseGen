@@ -242,12 +242,14 @@ public class PlannedCommandTests
             });
 
             // Each rid plans its own mapped format beside its own archive name. No format the
-            // map did not declare appears in the plan. The console wraps long paths, so the
-            // assertions name the archive and format rather than the full path.
-            await Assert.That(console).Contains("Alpha-win-x64.zip' (zip)");
-            await Assert.That(console).Contains("Alpha-linux-x64.tar.gz' (tar.gz)");
-            await Assert.That(console).DoesNotContain("Alpha-win-x64.tar.gz");
-            await Assert.That(console).DoesNotContain("Alpha-linux-x64.zip");
+            // map did not declare appears in the plan. Spectre wraps long lines, and a wrap can
+            // land inside the extension. The archive assertions therefore run on a
+            // whitespace-free copy.
+            string compact = string.Concat(console.Where(static c => !char.IsWhiteSpace(c)));
+            await Assert.That(compact).Contains("Alpha-win-x64.zip'(zip)");
+            await Assert.That(compact).Contains("Alpha-linux-x64.tar.gz'(tar.gz)");
+            await Assert.That(compact).DoesNotContain("Alpha-win-x64.tar.gz");
+            await Assert.That(compact).DoesNotContain("Alpha-linux-x64.zip");
             await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release"))).IsFalse();
 
             // The --rids subset still narrows the planned rids to the requested one.
@@ -260,8 +262,9 @@ public class PlannedCommandTests
                 await Assert.That(exitCode).IsEqualTo(0);
             });
 
-            await Assert.That(subsetConsole).Contains("Alpha-win-x64.zip' (zip)");
-            await Assert.That(subsetConsole).DoesNotContain("Alpha-linux-x64");
+            string compactSubset = string.Concat(subsetConsole.Where(static c => !char.IsWhiteSpace(c)));
+            await Assert.That(compactSubset).Contains("Alpha-win-x64.zip'(zip)");
+            await Assert.That(compactSubset).DoesNotContain("Alpha-linux-x64");
         });
     }
 
