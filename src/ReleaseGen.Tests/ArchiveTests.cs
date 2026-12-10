@@ -968,13 +968,7 @@ public class ArchiveTests
         using TestWorkspace workspace = TestWorkspace.Create();
         workspace.WriteManifest(
             """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": ["zip", "tar.gz"] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
-        _invoker.OnInvocation = configuration =>
-        {
-            RecordingProcessInvoker.MaterializePublishOutput(configuration);
-            string outputDirectory = configuration.ArgumentList[ArgumentIndex(configuration.ArgumentList, "-o") + 1];
-            Directory.CreateDirectory(Path.Combine(outputDirectory, "empty-dir"));
-            Directory.CreateDirectory(Path.Combine(outputDirectory, "nested", "also-empty"));
-        };
+        ConfigureEmptyPublishDirectories();
 
         await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
         {
@@ -986,6 +980,79 @@ public class ArchiveTests
                 Path.Combine(workspace.Root, "release", "Alpha-linux-x64.zip"));
             await Assert.That(zip.Entries.Select(static entry => entry.FullName))
                 .IsEquivalentTo(["publish-output.txt", "empty-dir/", "nested/", "nested/also-empty/"]);
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_equal_to_an_empty_published_directory_fails()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "empty-dir" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        ConfigureEmptyPublishDirectories();
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("'empty-dir'");
+            await Assert.That(console).Contains("collides");
+            await Assert.That(console).Contains("Fix:");
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_above_an_empty_published_directory_fails()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "nested" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        ConfigureEmptyPublishDirectories();
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("'nested'");
+            await Assert.That(console).Contains("empty publish-output directory");
+            await Assert.That(console).Contains("collides");
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_beneath_an_empty_published_directory_is_allowed()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "empty-dir/LICENSE.txt" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        ConfigureEmptyPublishDirectories();
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            await using ZipArchive zip = await ZipFile.OpenReadAsync(
+                Path.Combine(workspace.Root, "release", "Alpha-linux-x64.zip"));
+            await Assert.That(zip.Entries.Select(static entry => entry.FullName))
+                .IsEquivalentTo(["publish-output.txt", "empty-dir/", "nested/", "nested/also-empty/", "empty-dir/LICENSE.txt"]);
         });
     }
 
@@ -1081,6 +1148,20 @@ public class ArchiveTests
         await Assert.That(archivePath).IsNotNull();
 
         return archivePath!;
+    }
+
+    /// <summary>
+    /// Makes the fake publish produce one empty output directory and a nested empty directory.
+    /// </summary>
+    private void ConfigureEmptyPublishDirectories()
+    {
+        _invoker.OnInvocation = configuration =>
+        {
+            RecordingProcessInvoker.MaterializePublishOutput(configuration);
+            string outputDirectory = configuration.ArgumentList[ArgumentIndex(configuration.ArgumentList, "-o") + 1];
+            Directory.CreateDirectory(Path.Combine(outputDirectory, "empty-dir"));
+            Directory.CreateDirectory(Path.Combine(outputDirectory, "nested", "also-empty"));
+        };
     }
 
     private static int ArgumentIndex(IReadOnlyList<string> arguments, string name)

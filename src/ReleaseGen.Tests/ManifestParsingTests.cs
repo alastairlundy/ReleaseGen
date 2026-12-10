@@ -820,6 +820,17 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task An_extra_file_destination_with_an_embedded_nul_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "docs/\u0000LICENSE.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("normalized archive-relative path");
+    }
+
+    [Test]
     public async Task A_duplicate_extra_file_destination_fails_parse_naming_the_target_key_and_destination()
     {
         ManifestException exception = Capture.Exception<ManifestException>(

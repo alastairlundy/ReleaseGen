@@ -209,19 +209,24 @@ public class BuildArchiver : IBuildArchiver
     }
 
     /// <summary>
-    /// Returns the source timestamp for a zip entry. A timestamp inside the DOS range the zip
-    /// format stores passes through. A timestamp outside that range returns 1980-01-01, the
-    /// earliest value the format stores.
+    /// Returns the source timestamp for a zip entry. A clock year inside the 1980 through 2107
+    /// range the zip format stores passes through. A clock year outside that range returns
+    /// 1980-01-01 local time, the earliest value the format stores. The check uses the wall-clock
+    /// value that ZipArchiveEntry.LastWriteTime validates, so a timezone offset cannot push a
+    /// valid local year outside the range.
     /// </summary>
     /// <param name="sourcePath">The source file or directory.</param>
     /// <returns>The timestamp to store on the zip entry.</returns>
     private static DateTimeOffset ZipTimestamp(string sourcePath)
     {
         DateTimeOffset timestamp = new(File.GetLastWriteTime(sourcePath));
-        DateTimeOffset earliest = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        DateTimeOffset latest = new(2107, 12, 31, 23, 59, 58, TimeSpan.Zero);
 
-        return timestamp < earliest || timestamp > latest ? earliest : timestamp;
+        if (timestamp.LocalDateTime.Year is < 1980 or > 2107)
+        {
+            return new DateTimeOffset(new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Local));
+        }
+
+        return timestamp;
     }
 
     /// <summary>
@@ -254,13 +259,14 @@ public class BuildArchiver : IBuildArchiver
     }
 
     /// <summary>
-    /// Writes the explicit entries as an xz-compressed tar archive by staging the tar beside
-    /// the target archive, handing it to the system <c>xz</c> binary, and installing the
-    /// compressed result as the archive. The compression is xz's, never a managed stream, so
-    /// a machine without xz on PATH fails with
+    /// Writes the explicit entries as an xz-compressed tar archive by staging the tar and its
+    /// compressed product in a unique directory beside the target archive, handing the tar to
+    /// the system <c>xz</c> binary, and installing the compressed result as the archive. The
+    /// compression is xz's, never a managed stream, so a machine without xz on PATH fails with
     /// an environment-not-tooled error naming the binary instead of silently shipping another
-    /// format. Staging never outlives the call: the finally block clears the staged tar and any
-    /// product a failed run left behind.
+    /// format. The staging directory is a directory, so none of its files can take an archive
+    /// path in <c>release/</c>, and its unique name keeps two archives from sharing staged
+    /// files. The finally block removes the whole directory before the call returns.
     /// </summary>
     /// <param name="entries">The source file and entry name pairs to write.</param>
     /// <param name="archiveFile">The .tar.xz file to create.</param>
@@ -273,9 +279,16 @@ public class BuildArchiver : IBuildArchiver
         CancellationToken cancellationToken,
         ProcessExitConfiguration? exitConfiguration)
     {
-        // Staged beside the archive so the final move stays on one volume. The doubled suffix
-        // keeps a staged file distinct from a real archive.
-        string stagedTar = archiveFile.FullName + ".tar";
+        // A unique directory beside the archive keeps the final move on one volume and keeps
+        // intermediate files out of the archive namespace. A directory cannot be an archive
+        // path, and the unique name gives each call its own staged files. No stem check is
+        // needed for the staging paths to stay distinct.
+        string archiveDirectory =
+            Path.GetDirectoryName(archiveFile.FullName) ?? Environment.CurrentDirectory;
+        string stagingDirectory = Path.Combine(
+            archiveDirectory, $".{archiveFile.Name}.{Guid.NewGuid():N}.staging");
+        Directory.CreateDirectory(stagingDirectory);
+        string stagedTar = Path.Combine(stagingDirectory, "archive.tar");
         string stagedXz = stagedTar + ".xz";
 
         try
@@ -287,8 +300,7 @@ public class BuildArchiver : IBuildArchiver
         }
         finally
         {
-            DeleteIfPresent(stagedTar);
-            DeleteIfPresent(stagedXz);
+            DeleteDirectoryIfPresent(stagingDirectory);
         }
     }
 
@@ -455,6 +467,29 @@ public class BuildArchiver : IBuildArchiver
             if (File.Exists(path))
             {
                 File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Removes a staging directory and everything in it. A missing directory is the normal
+    /// state after a successful move, and a cleanup failure never masks the failure the caller
+    /// is already reporting.
+    /// </summary>
+    /// <param name="path">The staging directory to clear.</param>
+    private static void DeleteDirectoryIfPresent(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
             }
         }
         catch (IOException)

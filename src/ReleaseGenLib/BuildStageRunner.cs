@@ -321,9 +321,11 @@ public sealed class BuildStageRunner : IBuildStageRunner
     /// Builds one (target, rid) archive entry list: publish-output files first, then empty
     /// publish-output directories, then each declared extra at its destination. A missing
     /// extra source fails in both run modes. Publish-output destinations exist only after a
-    /// real publish, so the collision check against them runs in execute mode. Destination
-    /// comparison follows the rid OS family, and a destination conflicts when it equals
-    /// another destination or passes through a file the other destination names.
+    /// real publish, so the collision checks against them run in execute mode. Destination
+    /// comparison follows the rid OS family, and a destination conflicts with a file when it
+    /// equals that file or passes through it. A destination also conflicts with an empty
+    /// published directory when it equals that directory or sits above it; a destination
+    /// beneath an empty directory is allowed.
     /// </summary>
     /// <param name="target">The target whose extras join the archive.</param>
     /// <param name="rid">The runtime identifier of the archive.</param>
@@ -331,7 +333,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
     /// <param name="outputDirectory">The rid's publish output folder.</param>
     /// <param name="runMode">Whether this is a real run or a dry run.</param>
     /// <returns>The source file and archive entry name pairs every format writes.</returns>
-    /// <exception cref="BuildStageException">An extra file is missing or claims a destination already used by a publish-output file or another extra.</exception>
+    /// <exception cref="BuildStageException">An extra file is missing or claims a destination already used by a publish-output file, another extra, or an empty publish-output directory.</exception>
     private static List<(string SourcePath, string EntryName)> ResolveArchiveEntries(
         ManifestTarget target,
         string rid,
@@ -341,6 +343,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
     {
         List<(string SourcePath, string EntryName)> entries = [];
         List<string> destinations = [];
+        List<string> emptyDirectories = [];
 
         // Destination comparison follows the rid's filesystem. A Windows-family rid extracts
         // archives onto a case-insensitive filesystem, so case variants of one path collide
@@ -359,7 +362,11 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 destinations.Add(entryName);
             }
 
-            entries.AddRange(EmptyDirectoryEntries(outputDirectory));
+            foreach ((string directoryPath, string entryName) in EmptyDirectoryEntries(outputDirectory))
+            {
+                entries.Add((directoryPath, entryName));
+                emptyDirectories.Add(entryName.TrimEnd('/'));
+            }
         }
 
         foreach (ExtraFile extra in target.ExtraFiles)
@@ -384,11 +391,41 @@ public sealed class BuildStageRunner : IBuildStageRunner
                     $"{subject} declares 'extraFiles' destination '{destination}', which collides with '{conflicting}', a publish-output file or another extra file. One destination is a file that the other uses as a folder, or both name the same file. Fix: give the extra file a distinct 'destination' in 'extraFiles'.");
             }
 
+            RejectEmptyDirectoryConflict(subject, destination, emptyDirectories, comparison);
+
             destinations.Add(destination);
             entries.Add((sourcePath, destination));
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// Rejects an extra destination that takes an empty published directory's name or sits
+    /// above one. A destination beneath an empty directory is allowed.
+    /// </summary>
+    /// <param name="subject">The target and rid, for the error wording.</param>
+    /// <param name="destination">The extra file's archive destination.</param>
+    /// <param name="emptyDirectories">Empty published directory names, without trailing slashes.</param>
+    /// <param name="comparison">The comparison the rid OS family requires.</param>
+    /// <exception cref="BuildStageException">The destination conflicts with an empty directory.</exception>
+    private static void RejectEmptyDirectoryConflict(
+        string subject,
+        string destination,
+        IReadOnlyList<string> emptyDirectories,
+        StringComparison comparison)
+    {
+        string? conflicting = emptyDirectories.FirstOrDefault(
+            directory => destination.Equals(directory, comparison) ||
+                         directory.StartsWith(destination + "/", comparison));
+
+        if (conflicting is null)
+        {
+            return;
+        }
+
+        throw new BuildStageException(
+            $"{subject} declares 'extraFiles' destination '{destination}', which collides with the empty publish-output directory '{conflicting}'. An extra file cannot take an empty directory's name or sit above it. Fix: give the extra file a distinct 'destination' in 'extraFiles'.");
     }
 
     /// <summary>

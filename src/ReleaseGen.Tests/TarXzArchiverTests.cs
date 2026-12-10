@@ -53,6 +53,7 @@ public class TarXzArchiverTests
         await Assert.That(header).IsEquivalentTo(new byte[] { 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00 });
         await Assert.That(Directory.GetFiles(workspace.Root, "*.tar").Length).IsEqualTo(0);
         await Assert.That(Directory.GetFiles(workspace.Root, "*.tar.xz.tar.xz").Length).IsEqualTo(0);
+        await Assert.That(Directory.GetDirectories(workspace.Root, "*.staging").Length).IsEqualTo(0);
     }
 
     [Test]
@@ -66,6 +67,11 @@ public class TarXzArchiverTests
         // instead of depending on what this machine has installed.
         BuildArchiver archiver = new(_processInvoker, "releasegen-test-xz-not-on-path");
 
+        // The old staging paths were derived from the archive name. A file at one of them must
+        // survive because staging now lives in its own unique directory.
+        string formerStagedPath = archive.FullName + ".tar.xz";
+        await File.WriteAllTextAsync(formerStagedPath, "another archive");
+
         BuildStageException exception = await Capture.ExceptionAsync<BuildStageException>(
             () => archiver.CreateArchiveAsync(source, archive, ArchiveFormats.TarXz, CancellationToken.None));
 
@@ -78,6 +84,8 @@ public class TarXzArchiverTests
         // Nothing half-written: no archive, and no staging tar left beside it.
         await Assert.That(File.Exists(archive.FullName)).IsFalse();
         await Assert.That(Directory.GetFiles(workspace.Root, "*.tar").Length).IsEqualTo(0);
+        await Assert.That(File.ReadAllText(formerStagedPath)).IsEqualTo("another archive");
+        await Assert.That(Directory.GetDirectories(workspace.Root, "*.staging").Length).IsEqualTo(0);
     }
 
     /// <summary>

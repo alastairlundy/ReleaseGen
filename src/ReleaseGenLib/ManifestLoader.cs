@@ -265,14 +265,15 @@ public sealed class ManifestLoader : IManifestLoader
 
     /// <summary>
     /// Reports whether a destination is already a normalized archive path: relative, using
-    /// forward slashes, with no empty segment, dot segment, parent segment, or drive prefix.
-    /// Checking each segment rejects shortcuts such as './file.txt'.
+    /// forward slashes, with no empty segment, dot segment, parent segment, drive prefix, or
+    /// embedded NUL character. Checking each segment rejects shortcuts such as './file.txt'.
     /// </summary>
     /// <param name="destination">The declared or defaulted destination.</param>
     /// <returns><see langword="true"/> when the destination can be an archive entry name.</returns>
     private static bool IsNormalizedArchivePath(string destination)
     {
         if (string.IsNullOrWhiteSpace(destination) ||
+            destination.Contains('\0') ||
             destination[0] == '/' ||
             destination[^1] == '/' ||
             destination.Contains('\\') ||
