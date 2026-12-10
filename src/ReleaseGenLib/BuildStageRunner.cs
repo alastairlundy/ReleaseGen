@@ -130,7 +130,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 // Absent key resolves per rid class: zip alone for Windows-class and portable
                 // any-* rids, zip plus tar.gz for Unix-based rids.
                 string[] archiveFormats =
-                    target.ArchiveFormats.Length > 0 ? target.ArchiveFormats : ArchiveFormats.DefaultsFor(rid);
+                    target.ArchiveFormats.Formats.Length > 0 ? target.ArchiveFormats.Formats : ArchiveFormats.DefaultsFor(rid);
 
                 // Resolved per (target, rid); with a declared key every rid of a target gets
                 // the same switch set, and the rid-dependent default only ever adds zip or

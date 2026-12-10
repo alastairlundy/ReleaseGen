@@ -188,13 +188,13 @@ public class InitCommandTests
                 .Single(target => target.Project == "src/App/App.csproj");
             await Assert.That(executable.Kinds)
                 .IsEquivalentTo([ArtifactKinds.Executables, ArtifactKinds.ToolPackage]);
-            await Assert.That(executable.ArchiveFormats)
+            await Assert.That(executable.ArchiveFormats.Formats)
                 .IsEquivalentTo([ArchiveFormats.Zip, ArchiveFormats.TarGz]);
 
             ManifestTarget library = manifest.Targets
                 .Single(target => target.Project == "src/Lib/Lib.csproj");
             await Assert.That(library.Kinds).IsEquivalentTo([ArtifactKinds.LibPackage]);
-            await Assert.That(library.ArchiveFormats).Count().IsEqualTo(0);
+            await Assert.That(library.ArchiveFormats.Formats).Count().IsEqualTo(0);
 
             await Assert.That(manifest.Test).IsNotNull();
             await Assert.That(manifest.Test.Projects)

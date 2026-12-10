@@ -284,7 +284,9 @@ internal static class InitInteractive
     {
         Project = source.Project,
         Kinds = [.. source.Kinds],
-        ArchiveFormats = source.Kinds.Contains(ArtifactKinds.Executables) ? [.. archives] : [],
+        ArchiveFormats = source.Kinds.Contains(ArtifactKinds.Executables)
+            ? new ArchiveFormatsSpec([.. archives])
+            : new ArchiveFormatsSpec(),
     };
 
     /// <summary>

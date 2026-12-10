@@ -193,7 +193,7 @@ public sealed class ManifestLoader : IManifestLoader
 
             List<string> declaredFormats = [];
 
-            foreach (string archiveFormat in target.ArchiveFormats)
+            foreach (string archiveFormat in target.ArchiveFormats.Formats)
             {
                 if (!ArchiveFormats.IsKnown(archiveFormat))
                 {
@@ -317,8 +317,8 @@ public sealed class ManifestLoader : IManifestLoader
     /// <exception cref="ManifestException">tar.xz is the target's only declared format against an unsupported rid.</exception>
     private static void ValidateTarXzAgainstWindowsRids(Manifest manifest, ManifestTarget target)
     {
-        if (!target.ArchiveFormats.Contains(ArchiveFormats.TarXz, StringComparer.Ordinal) ||
-            !target.ArchiveFormats.All(format => string.Equals(format, ArchiveFormats.TarXz, StringComparison.Ordinal)))
+        if (!target.ArchiveFormats.Formats.Contains(ArchiveFormats.TarXz, StringComparer.Ordinal) ||
+            !target.ArchiveFormats.Formats.All(format => string.Equals(format, ArchiveFormats.TarXz, StringComparison.Ordinal)))
         {
             // Absent keys never resolve to tar.xz, and any second declared format still
             // archives every rid, so no conflict can arise.

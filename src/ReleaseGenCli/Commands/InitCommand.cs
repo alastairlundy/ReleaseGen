@@ -322,10 +322,10 @@ public sealed class InitCommand : Command
 
             // Only executables-kind targets carry the key: package kinds are never archived,
             // and the explicit list makes the rid-class default visible in the file.
-            if (target.ArchiveFormats.Length > 0)
+            if (target.ArchiveFormats.Formats.Length > 0)
             {
                 jsonBuilder.Append(", \"archiveFormats\": [")
-.AppendJoin(", ", target.ArchiveFormats.Select(Json)).Append(']');
+.AppendJoin(", ", target.ArchiveFormats.Formats.Select(Json)).Append(']');
             }
 
             jsonBuilder.Append(index == targets.Count - 1 ? " }" : " },").AppendLine();
