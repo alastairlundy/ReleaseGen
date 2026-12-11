@@ -72,9 +72,9 @@ A rid declared in `build.runtimeIdentifiers` but absent from a rid map falls bac
 ]
 ```
 
-The second entry lands at `app.json` in the archive root. A destination uses forward slashes and stays relative: no rooted path, no `.` or `..` segments, and no trailing slash. Two entries on one target cannot claim the same destination, including destinations defaulted from the source file name. An empty `source` or an invalid or repeated destination fails parse naming the target, the `extraFiles` key, and the offending value.
+The second entry lands at `app.json` in the archive root. A destination uses forward slashes and stays relative: no rooted path, no `.` or `..` segments, no segment ending in a period or space, no NUL character, and no trailing slash. Two entries on one target cannot claim the same destination, including destinations defaulted from the source file name. One destination also cannot pass through another as a folder, because a path cannot be both a file and a directory in one archive. Destination comparison follows the target's archives: a target that produces an archive for a Windows rid compares destinations case-insensitively, and a target producing only non-Windows archives compares them exactly. An empty `source`, a source with no file name, or an invalid, repeated, or conflicting destination fails parse naming the target, the `extraFiles` key, and the offending value.
 
-The build stage checks each source both in a real run and in a dry run, for each rid that actually produces an archive; a rid resolving to `none` (or only to formats it cannot produce) has no archive and its extras are not checked. A missing source fails naming the target, the rid, the source path, and the fix. A destination that matches a publish-output file, or another extra file's destination, fails with the same error shape. Extra files go into the archives only. The per-rid folder at `release/<rid>/<project-name>/` keeps publish output alone, so the [stage handoff contract](stage-handoff.md) stays unchanged. Package-kind targets skip packing and source-existence checks for `extraFiles`, but parse-time validation still applies to every entry, including rejection of an empty `source`.
+The build stage checks each source both in a real run and in a dry run, for each rid that actually produces an archive; a rid resolving to `none` (or only to formats it cannot produce) has no archive and its extras are not checked. A missing source fails naming the target, the rid, the source path, and the fix. A destination that equals or passes through a publish-output file or another extra file's destination fails with the same error shape, under the rid's case policy. A destination equal to an empty publish-output directory, or above one, fails too; a destination beneath an empty directory is allowed. Empty publish-output directories travel into the archives as directory records, so a folder a publish creates to hold runtime state is not lost. Extra files go into the archives only. The per-rid folder at `release/<rid>/<project-name>/` keeps publish output alone, so the [stage handoff contract](stage-handoff.md) stays unchanged. Package-kind targets skip packing and source-existence checks for `extraFiles`, but parse-time validation still applies to every entry, including rejection of an empty `source`.
 
 ### Absent-key defaults
 
@@ -121,22 +121,25 @@ ReleaseGen never passes `PackAsTool` as a build switch. The project file stays a
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
 | `preset` | string | No | The global build preset key. One of the four [preset names](presets.md); absent or `none` means preset none. |
-| `runtimeIdentifiers` | string[] | Yes | The rid list: the build stage publishes once per rid with the Release configuration. |
+| `runtimeIdentifiers` | string[] | Yes | The rid list: the build stage publishes once per rid with the Release configuration, and again per rid with Debug when `build.debug` is true. |
 | `publishAot` | bool | No | Per-key override: publish AOT. |
 | `publishTrimmed` | bool | No | Per-key override: publish trimmed. |
 | `readyToRun` | bool | No | Per-key override: publish ready-to-run. |
 | `selfContained` | bool | No | Per-key override: self-contained deployment. |
 | `singleFile` | bool | No | The single-file opt-out key: `false` disables the single-file defaults; absent leaves the OS rules in force. |
+| `debug` | bool | No (default `false`) | Opt-in Debug publish pass: after the Release pass, publish each (target, rid) with `-c Debug` to `release/debug/<rid>/<project-name>/`. Debug writes binaries only, with no archives or packages. |
 | `timeout` | int | No | The build Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
 | `archiveTimeout` | int | No | The bound for the `tar.xz` compression child in whole seconds, 1 through 3600; absent uses 600. See [Archive compression timeout](#archive-compression-timeout). |
 
-The bool keys are tri-state. Absent means the Manifest does not override the preset default. An explicit key always beats the selected preset. See [build presets](presets.md) and [single-file rules](single-file-rules.md).
+The nullable bool keys are tri-state. Absent means the Manifest does not override the preset default. An explicit key always beats the selected preset. See [build presets](presets.md) and [single-file rules](single-file-rules.md).
+
+`debug` is a plain boolean, not a preset override. Absent or `false` leaves a Release-only build. `true` adds one Debug pass per (target, rid) after the Release pass. The Debug configuration name is fixed as `Debug`, and the Manifest has no general configuration-name key. Debug publishes write binaries only to `release/debug/<rid>/<project-name>/`. Release output, archives, and packages stay where they are, and the [stage handoff contract](stage-handoff.md) still describes what later stages consume. A later run with `debug` absent or `false` removes the Debug output folder for each (target, rid) it publishes. The test stage stays single-configuration (Release).
 
 ### `test` section
 
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
-| `projects` | string[] | Yes | The named test projects. Empty means the test stage runs `dotnet test` from the current directory. |
+| `projects` | string[] | Yes | The named test projects. Empty means the test stage runs `dotnet test -c Release` from the current directory. |
 | `timeout` | int | No | The test Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
 
 Declaring this section arms the test gate. Publishing blocks when the test stage exits nonzero. Omitting it makes the gate pass by default with a warning.

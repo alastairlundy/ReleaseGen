@@ -268,6 +268,53 @@ public class PlannedCommandTests
         });
     }
 
+    [Test]
+    public async Task The_debug_dry_run_plan_matches_both_publishes_the_real_run_executes()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip" } ], "build": { "runtimeIdentifiers": ["win-x64"], "debug": true }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            List<string> plannedLines = [];
+            await _buildStageRunner.RunAsync(
+                new BuildStageRequest
+                {
+                    Manifest = _manifestLoader.LoadFromDirectory(new DirectoryInfo(workspace.Root)),
+                    ManifestDirectory = new DirectoryInfo(workspace.Root),
+                    Preset = BuildPreset.None,
+                    OutputRoot = new DirectoryInfo(Path.Combine(workspace.Root, "release")),
+                    WriteLine = plannedLines.Add,
+                    RunMode = StageRunMode.DryRun,
+                },
+                CancellationToken.None);
+
+            int exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(2);
+
+            // The dry run described each executed publish, Release first and Debug second,
+            // with the exact same command line.
+            for (int i = 0; i < _invoker.Invocations.Count; i++)
+            {
+                string executed =
+                    $"build: dotnet {string.Join(' ', _invoker.Invocations[i].ArgumentList)}";
+                await Assert.That(plannedLines).Contains(executed);
+            }
+
+            await Assert.That(plannedLines.Count(static line =>
+                    line.StartsWith("build: dotnet publish", StringComparison.Ordinal)))
+                .IsEqualTo(2);
+            await Assert.That(plannedLines.Any(static line =>
+                    line.Contains("-c Debug", StringComparison.Ordinal)))
+                .IsTrue();
+        });
+    }
+
     /// <summary>
     /// One runner under the build Stage's resolved bound - what the resolver hands out when
     /// neither the Manifest nor the command line names a timeout - so the runner-level tests

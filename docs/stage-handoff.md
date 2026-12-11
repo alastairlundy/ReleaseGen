@@ -16,20 +16,22 @@ Separately invoked stages therefore hand artifacts to each other by running from
 | Stage | Inputs | Outputs (under the invocation directory) |
 |-------|--------|------------------------------------------|
 | `init` | None; `--preset` seeds the manifest. Not part of the chained run. | `releasegen.json` in the current directory. |
-| `build` | Manifest targets and build section; `--preset` overrides `build.preset` per invocation. | `release/<rid>/<project-name>/` holds one target's publish binaries for that rid; `release/<project-name>-<rid>.zip` (or `.tar.gz`/`.tar.xz`) sits beside the per-rid folders for executables-kind targets. One archive per format the target resolves for that rid (absent `archiveFormats` resolves per rid OS family: zip for Windows-family and portable `any-*` rids, zip plus tar.gz for Unix-based rids). A rid-map form names exact rids; declared rids missing from it use those defaults. Package-kind-only targets produce no archives. |
+| `build` | Manifest targets and build section; `--preset` overrides `build.preset` per invocation. | `release/<rid>/<project-name>/` holds one target's Release publish binaries for that RID; `release/<project-name>-<rid>.zip` (or `.tar.gz`/`.tar.xz`) sits beside the per-RID folders for executables-kind targets. The default archive stem is `<project-name>-<rid>`; a target's `archiveName` overrides it, using the resolved custom stem for the archive path. One archive per format the target resolves for that RID (absent `archiveFormats` resolves per RID OS family: zip for Windows-family and portable `any-*` RIDs, zip plus tar.gz for Unix-based RIDs). A RID-map form names exact RIDs; declared RIDs missing from it use those defaults. Package-kind-only targets produce no archives. When `build.debug` is true, a second publish writes Debug binaries to `release/debug/<rid>/<project-name>/` with no archives. |
 | `test` | The manifest's test section projects, or the current directory when none are listed. | None on disk. The test gate outcome is in-process state: a separately invoked `publish` consults the gate by running the test stage itself. |
 | `package` | Each target's declared package kinds. | `release/packages/lib/<project-name>/*.nupkg` for `lib-package`, `release/packages/tool/<project-name>/*.nupkg` for `tool-package`, plus any `.snupkg` pack emits beside them. The `executables` kind is the build stage's product and produces no package. |
 | `publish` | The `.nupkg` files under `release/packages/…` (the packaging stage's output), the manifest's `publish.sources` or the nuget.org default, and the API key from `--api-key` or the `NUGET_API_KEY` environment variable, delivered to the spawned push in its environment on SDKs from 10.0.300, as a `--api-key` argument on older ones. | None on disk. Push results are textual. The push list is collected from the artifact tree before the first push, so `publish` needs the tree present, not the stages re-run. |
 
+The `release/debug/` subtree carries Debug publish binaries only. No archive or package is written under it. The packaging stage packs from source, and the publish stage reads `release/packages/…`, so no later stage consumes the debug subtree. A build run with `build.debug` absent or `false` removes the Debug output folder for each (target, rid) it publishes. Debug output for a pair the run does not publish stays in the tree.
+
 ## One archive per declared format, per (target, rid)
 
-A (target, rid) pair hands off a **set** of archives, not a single file: each resolved format writes its own file beside the per-rid folders, so a consumer of the tree reads them all.
+A (target, rid) pair hands off a **set** of archives, not a single file: each resolved format writes its own file beside the per-RID folders, so a consumer of the tree reads them all.
 
 | Format | Written by | Reachable for |
 |--------|-----------|---------------|
-| `zip` | `System.IO.Compression.ZipFile` (in-box) | every rid OS family; the default for Windows-family and portable `any-*` rids |
-| `tar.gz` | `System.Formats.Tar` + `GZipStream` (in-box) | every rid OS family; part of the Unix-based rid default |
-| `tar.xz` | `System.Formats.Tar` staged through the system `xz` binary | Unix-based rids only, opt-in |
+| `zip` | `System.IO.Compression.ZipFile` (in-box) | every RID OS family; the default for Windows-family and portable `any-*` RIDs |
+| `tar.gz` | `System.Formats.Tar` + `GZipStream` (in-box) | every RID OS family; part of the Unix-based RID default |
+| `tar.xz` | `System.Formats.Tar` staged through the system `xz` binary | Unix-based RIDs only, opt-in |
 
 `tar.xz` is the one format that adds an environment dependency to the build stage: the machine
 running it needs `xz` on PATH, because the compression is that binary's rather than a managed
@@ -54,7 +56,7 @@ NuGet's trusted-publishing posture puts credential acquisition with the CI platf
 
 Trusted publishing is preferred in CI; the API key path documented above remains the local and manual route.
 
-**Per-OS build matrices.** NativeAOT compiles release binaries only for the runner's own OS family, so a manifest whose `runtimeIdentifiers` span `win-*`, `linux-*`, and `osx-*` with the `aot` preset needs one build job per OS family. Each job runs the build stage once with `--rids` carrying its own subset (Windows runner for `win-*`, Linux runner for `linux-*`, macOS runner for `osx-*`) and uploads its `release/` tree as its own pipeline artifact; the publish job downloads the legs into the same layout, merges them into one `release/` tree (archive and artifact paths are unique per target and rid, so legs cannot collide), and continues as above. The `test` and `packaging` stages are rid-independent. Run each once, on one leg's job. The gate and artifact-location story above are unchanged: only the build stage splits, and it stays the only stage that cannot cross OS families.
+**Per-OS build matrices.** NativeAOT compiles release binaries only for the runner's own OS family, so a manifest whose `runtimeIdentifiers` span `win-*`, `linux-*`, and `osx-*` with the `aot` preset needs one build job per OS family. Each job runs the build stage once with `--rids` carrying its own subset (Windows runner for `win-*`, Linux runner for `linux-*`, macOS runner for `osx-*`) and uploads its `release/` tree as its own pipeline artifact; the publish job downloads the legs into the same layout, merges them into one `release/` tree (archive and artifact paths are unique per target and RID, so legs cannot collide), and continues as above. The `test` and `packaging` stages are RID-independent. Run each once, on one leg's job. The gate and artifact-location story above are unchanged: only the build stage splits, and it stays the only stage that cannot cross OS families.
 
 ## What is not part of the contract
 

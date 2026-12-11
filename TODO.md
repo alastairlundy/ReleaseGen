@@ -4,7 +4,8 @@ Work items for reaching dotnet-releaser parity on packaging formats, binary form
 
 ## Build stage
 
-- [ ] **Debug-configuration builds.** The build stage publishes only the Release configuration (`docs/commands.md`), and the migration mapping marks dotnet-releaser's `build_debug` and `[[test.runs]]` rows as no ReleaseGen equivalent. Nothing rules this out permanently: the README's "What ReleaseGen isn't" list does not name debug builds. Decide whether to support a debug configuration pass or write the feature off in the README list.
+- [x] **Debug-configuration builds (resolved).** `build.debug` opts into a Debug publish pass after the Release pass, per (target, rid), with the configuration name fixed as `Debug`. Debug writes binaries only to `release/debug/<rid>/<project-name>/`; archives and packages stay Release-only, and the stage handoff is unchanged. The manifest schema, command reference, stage handoff contract, and migration mapping describe the flag. The test stage stays single-configuration (Release), with the Debug test pass tracked below.
+- [ ] **Debug test pass.** Add an opt-in Debug-configuration test pass to cover dotnet-releaser's `run_tests_for_debug` and custom `[[test.runs]]` entries. The test stage and test gate stay single-configuration (Release) until this lands; multi-config and filtered runs stay in the repo's own `dotnet test` tooling.
 
 ## Packaging formats
 
@@ -16,6 +17,6 @@ Work items for reaching dotnet-releaser parity on packaging formats, binary form
 
 ## Binary formats and archives
 
-- [ ] **Configurable archive naming and extra-file packing.** Archive names are fixed today (`<project-name>-<rid>.<fmt>`), so dotnet-releaser's `[[pack]] renamer` has no counterpart. dotnet-releaser can also pack extra files or extra executables into one package; a ReleaseGen Target archives one project's publish output as a whole, and the Manifest has no mechanism for adding extra files.
+- [x] **Configurable archive naming and extra-file packing (resolved).** `ManifestTarget.ArchiveName` sets the archive stem with `{project}` and `{rid}` tokens, and `ManifestTarget.ExtraFiles` adds files to a target's executables-kind archives at declared destinations. Glob patterns and a second project's binaries remain open items below.
 - [ ] **Glob patterns in `extraFiles`.** `extraFiles` takes explicit source paths. Add path patterns so one entry can pack a group of files, with parse-time rules for unsupported characters and a build-time expansion that fails when a pattern matches no file. Keep the destination and collision checks that the explicit form applies.
 - [ ] **Extra executables from a second project.** dotnet-releaser packs binaries from more than one project into one package. Two blockers shape this work: a ReleaseGen Target archives one project's publish output as a whole, and ReleaseGen has no cross-project publish orchestration. Both a manifest shape for extra projects and a build stage that publishes them before archiving are needed.

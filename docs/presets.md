@@ -1,6 +1,6 @@
 # Build presets
 
-A build preset is a named set of build settings (AOT, trimming, ready-to-run, self-contained, and the single-file rules) applied to a rid's publish when the Manifest or the user selects it. Presets make ReleaseGen's opinionated defaults named and selectable.
+A build preset is a named set of build settings (AOT, trimming, ready-to-run, self-contained, and the single-file rules) applied to a RID's publish when the Manifest or the user selects it. Presets make ReleaseGen's opinionated defaults named and selectable.
 
 ## The shipped set
 
@@ -18,7 +18,7 @@ Unknown preset names fail with an error listing the known set.
 
 ## How presets map to publish
 
-The build stage runs `dotnet publish -c Release -r <rid>` once per declared runtime identifier, and the selected preset resolves to publish switches per rid:
+The build stage runs `dotnet publish -c Release -r <rid>` once per declared runtime identifier, and the selected preset resolves to publish switches per RID:
 
 | Preset | Emitted switches |
 |--------|------------------|

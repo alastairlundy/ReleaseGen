@@ -52,6 +52,14 @@ public sealed class ManifestBuildSection
     public bool? SingleFile { get; set; }
 
     /// <summary>
+    /// Whether the build stage publishes a Debug pass after the Release pass. The Debug
+    /// configuration name is fixed, and the pass writes publish binaries only under
+    /// <c>release/debug/</c>. Absent means no Debug pass.
+    /// </summary>
+    [JsonPropertyName("debug")]
+    public bool Debug { get; set; }
+
+    /// <summary>
     /// The build Stage's timeout in whole seconds. Tri-state: absent means the Manifest
     /// does not override, <c>0</c> means no bound and produces a warning, and 1 through
     /// 43200 is a bound in seconds.

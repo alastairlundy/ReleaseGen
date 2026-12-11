@@ -16,8 +16,10 @@ namespace ReleaseGenLib.Contexts;
 /// uses a property-level converter (<c>ArchiveFormatsConverter</c>) that the generated
 /// metadata applies, so the converter normalizes its string, string-list, and rid-keyed
 /// object spellings into an <see cref="ArchiveFormatsSpec"/> inside this same strict parse path.
-/// A target's <c>extraFiles</c> entries bind their <c>source</c> and <c>destination</c> members
-/// in that path too, so a misspelled member fails parse naming it.
+/// A target's <c>extraFiles</c> entries also bind their <c>source</c> and <c>destination</c>
+/// members in that path, where a misspelled member fails parse naming it. The build section's
+/// <c>debug</c> key binds through the same generated metadata, so a misspelled sibling
+/// fails parse naming the typo.
 /// </summary>
 [JsonSourceGenerationOptions(
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,

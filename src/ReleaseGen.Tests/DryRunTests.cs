@@ -11,8 +11,9 @@ using ReleaseGenLib.Abstractions;
 /// would-be actions through the shared planned record, nothing is written anywhere (including
 /// the <c>release/</c> tree and <c>TestResults/</c>), the publish stage prints the would-be
 /// gate consult instead of running tests, and the exit code reflects manifest validation
-/// errors only - a zero-exit dry run is a plan, not a certification. The build stage's own
-/// plan assertions live with the planned-command record in <see cref="PlannedCommandTests"/>;
+/// errors only - a zero-exit dry run is a plan, not a certification. A debug-enabled build
+/// plans one publish per configuration and no Debug archives. The build stage's own plan
+/// assertions live with the planned-command record in <see cref="PlannedCommandTests"/>;
 /// these tests cover the flag's per-stage surface.
 /// </summary>
 [ReleaseGenDi]
@@ -489,6 +490,69 @@ public class DryRunTests
             });
 
             await Assert.That(console).Contains("error:");
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(0);
+            await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task A_debug_dry_run_plans_one_publish_per_configuration_and_no_debug_archives()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": ["zip", "tar.gz"] } ], "build": { "runtimeIdentifiers": ["win-x64"], "debug": true }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build", "--dry-run");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            // Spectre wraps long lines, so the plan is checked on a whitespace-free copy.
+            string compact = string.Concat(console.Where(static c => !char.IsWhiteSpace(c)));
+            await Assert.That(CountOccurrences(compact, "build:dotnetpublish")).IsEqualTo(2);
+            await Assert.That(compact).Contains("-cRelease");
+            await Assert.That(compact).Contains("-cDebug");
+
+            // Both release formats still plan an archive. The debug publish folder appears
+            // twice, in the Debug publish line and its artifact line, so no archive line
+            // names it.
+            await Assert.That(CountOccurrences(compact, "build:archiving")).IsEqualTo(2);
+            string debugFolder = string.Concat(Path.Combine(
+                    workspace.Root, "release", "debug", "win-x64", "Alpha")
+                .Where(static c => !char.IsWhiteSpace(c)));
+            await Assert.That(CountOccurrences(compact, debugFolder)).IsEqualTo(2);
+
+            await Assert.That(_invoker.Invocations.Count).IsEqualTo(0);
+            await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release"))).IsFalse();
+        });
+    }
+
+    [Test]
+    public async Task Without_the_debug_key_the_dry_run_plans_only_the_release_publish()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"] } ], "build": { "runtimeIdentifiers": ["win-x64"], "debug": false }, "publish": { "sources": [] } }""");
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build", "--dry-run");
+
+                await Assert.That(exitCode).IsEqualTo(0);
+            });
+
+            string compact = string.Concat(console.Where(static c => !char.IsWhiteSpace(c)));
+            await Assert.That(CountOccurrences(compact, "build:dotnetpublish")).IsEqualTo(1);
+            await Assert.That(compact).DoesNotContain("-cDebug");
             await Assert.That(_invoker.Invocations.Count).IsEqualTo(0);
             await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release"))).IsFalse();
         });
