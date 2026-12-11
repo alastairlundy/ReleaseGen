@@ -4,6 +4,7 @@ namespace ReleaseGenLib;
 
 using System.ComponentModel;
 using System.Formats.Tar;
+using System.Linq;
 using System.IO.Compression;
 using CliInvoke.Core.Exceptions;
 using Models;
@@ -61,7 +62,7 @@ public class BuildArchiver : IBuildArchiver
     /// <param name="format">One of <see cref="ArchiveFormats.All"/>.</param>
     /// <param name="cancellationToken"></param>
     /// <param name="exitConfiguration">The bound for the <c>xz</c> child; null uses the 600-second default.</param>
-    /// <param name="entries">The archive entries to write, each pairing a source file with its archive-root-relative name. Null uses every file under <paramref name="sourceDirectory"/> with a name relative to that folder.</param>
+    /// <param name="entries">The archive entries to write, each pairing a source file or directory with its archive-root-relative name. Null uses every file under <paramref name="sourceDirectory"/> with a name relative to that folder, plus each empty directory as a directory record.</param>
     /// <exception cref="BuildStageException">The directory to archive does not exist, the tar.xz step timed out, or it failed - most often the environment-not-tooled error naming a missing <c>xz</c> binary.</exception>
     /// <exception cref="ManifestException"><paramref name="format"/> is not a known archive format.</exception>
     public async Task CreateArchiveAsync(
@@ -131,12 +132,13 @@ public class BuildArchiver : IBuildArchiver
     }
 
     /// <summary>
-    /// Lists every file under the source folder with its name relative to that folder. This is
-    /// the default entry list for callers that supply no explicit entries, and it keeps the
+    /// Lists every file under the source folder with its name relative to that folder, plus
+    /// each directory that holds nothing as a trailing-slash directory record. This is the
+    /// default entry list for callers that supply no explicit entries, and it keeps the
     /// folder-tree path of the archiver unchanged.
     /// </summary>
     /// <param name="sourceDirectory">The per-rid output folder to enumerate.</param>
-    /// <returns>One entry per file, with a forward-slash entry name.</returns>
+    /// <returns>One entry per file and per empty directory, with a forward-slash entry name.</returns>
     private static List<(string SourcePath, string EntryName)> EnumerateEntries(DirectoryInfo sourceDirectory)
     {
         List<(string SourcePath, string EntryName)> entries = [];
@@ -147,6 +149,17 @@ public class BuildArchiver : IBuildArchiver
             entries.Add((file, entryName));
         }
 
+        foreach (string directory in Directory.EnumerateDirectories(sourceDirectory.FullName, "*", SearchOption.AllDirectories))
+        {
+            if (Directory.EnumerateFileSystemEntries(directory).Any())
+            {
+                continue;
+            }
+
+            string entryName = Path.GetRelativePath(sourceDirectory.FullName, directory).Replace('\\', '/');
+            entries.Add((directory, entryName + "/"));
+        }
+
         return entries;
     }
 
@@ -155,10 +168,11 @@ public class BuildArchiver : IBuildArchiver
     /// folder. Each entry name already carries its archive-root-relative path. The file-entry
     /// API copies the source timestamp and, on Unix, the source permission bits, so publish
     /// binaries keep their executable mode after extraction. It also replaces a timestamp
-    /// outside the zip range with 1980-01-01.
+    /// outside the zip range with 1980-01-01. A directory source writes a directory record
+    /// instead, so empty publish-output directories survive the archive.
     /// </summary>
     /// <param name="archivePath">The zip file to write.</param>
-    /// <param name="entries">The source file and entry name pairs to write.</param>
+    /// <param name="entries">The source file or directory and entry name pairs to write.</param>
     /// <param name="cancellationToken"></param>
     private static async Task WriteZipEntries(
         string archivePath,
@@ -174,10 +188,34 @@ public class BuildArchiver : IBuildArchiver
 
         foreach ((string sourcePath, string entryName) in entries)
         {
+            if (Directory.Exists(sourcePath))
+            {
+                string directoryName = entryName.EndsWith('/') ? entryName : entryName + "/";
+                ZipArchiveEntry directoryEntry =
+                    archive.CreateEntry(directoryName, CompressionLevel.NoCompression);
+                directoryEntry.LastWriteTime = ZipTimestamp(Directory.GetLastWriteTime(sourcePath));
+                continue;
+            }
+
             await archive.CreateEntryFromFileAsync(
                     sourcePath, entryName, CompressionLevel.Optimal, cancellationToken)
                 .ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Converts a file-system timestamp to the zip entry form, falling back to 1980-01-01
+    /// when the value sits outside the range the zip format stores (1980 through 2107).
+    /// </summary>
+    /// <param name="lastWriteTime">The source timestamp.</param>
+    /// <returns>The timestamp to stamp on a directory record.</returns>
+    private static DateTimeOffset ZipTimestamp(DateTime lastWriteTime)
+    {
+        DateTime clamped = lastWriteTime.Year is < 1980 or > 2107
+            ? new DateTime(1980, 1, 1, 0, 0, 0)
+            : lastWriteTime;
+
+        return new DateTimeOffset(clamped);
     }
 
     /// <summary>
@@ -210,13 +248,13 @@ public class BuildArchiver : IBuildArchiver
     }
 
     /// <summary>
-    /// Writes the explicit entries as an xz-compressed tar archive by staging the tar beside
-    /// the target archive, handing it to the system <c>xz</c> binary, and installing the
-    /// compressed result as the archive. The compression is xz's, never a managed stream, so
-    /// a machine without xz on PATH fails with
-    /// an environment-not-tooled error naming the binary instead of silently shipping another
-    /// format. Staging never outlives the call: the finally block clears the staged tar and any
-    /// product a failed run left behind.
+    /// Writes the explicit entries as an xz-compressed tar archive by staging the tar in a
+    /// private directory beside the target archive, handing it to the system <c>xz</c> binary,
+    /// and installing the compressed result as the archive. The compression is xz's, never a
+    /// managed stream, so a machine without xz on PATH fails with an environment-not-tooled
+    /// error naming the binary instead of silently shipping another format. Staging never
+    /// outlives the call: the finally block clears the staged tar, any product a failed run
+    /// left behind, and the staging directory itself.
     /// </summary>
     /// <param name="entries">The source file and entry name pairs to write.</param>
     /// <param name="archiveFile">The .tar.xz file to create.</param>
@@ -229,10 +267,16 @@ public class BuildArchiver : IBuildArchiver
         CancellationToken cancellationToken,
         ProcessExitConfiguration? exitConfiguration)
     {
-        // Staged beside the archive so the final move stays on one volume. The doubled suffix
-        // keeps a staged file distinct from a real archive.
-        string stagedTar = archiveFile.FullName + ".tar";
-        string stagedXz = stagedTar + ".xz";
+        // Staged in a unique private directory beside the archive so the final move stays on
+        // one volume. The directory name comes from a GUID, never from the archive name, so
+        // staging files cannot collide with another target's completed archive under a
+        // custom archiveName stem.
+        string parentDirectory = archiveFile.Directory?.FullName ?? Directory.GetCurrentDirectory();
+        string stagingDirectory = Path.Combine(
+            parentDirectory, ".releasegen-tarxz-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingDirectory);
+        string stagedTar = Path.Combine(stagingDirectory, "archive.tar");
+        string stagedXz = Path.Combine(stagingDirectory, "archive.tar.xz");
 
         try
         {
@@ -245,6 +289,7 @@ public class BuildArchiver : IBuildArchiver
         {
             DeleteIfPresent(stagedTar);
             DeleteIfPresent(stagedXz);
+            DeleteDirectoryIfPresent(stagingDirectory);
         }
     }
 
@@ -411,6 +456,28 @@ public class BuildArchiver : IBuildArchiver
             if (File.Exists(path))
             {
                 File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Deletes the private staging directory once its files are gone; a cleanup failure never
+    /// masks the failure the caller is already reporting.
+    /// </summary>
+    /// <param name="path">The staging directory to clear.</param>
+    private static void DeleteDirectoryIfPresent(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: false);
             }
         }
         catch (IOException)

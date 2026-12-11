@@ -58,6 +58,17 @@ public static class ArchiveFormats
         SupportsTarXz(rid) ? [Zip, TarGz] : [Zip];
 
     /// <summary>
+    /// Whether <paramref name="rid"/> belongs to the Windows family for archive purposes:
+    /// <c>win-*</c> rids, plus portable <c>any-*</c> rids, which follow the Windows rules
+    /// regardless of host OS. Unix-based rids are the case-sensitive families.
+    /// </summary>
+    /// <param name="rid">The runtime identifier to classify.</param>
+    /// <returns><see langword="true"/> when the rid follows the Windows rules.</returns>
+    public static bool IsWindowsFamily(string rid) =>
+        rid.StartsWith("win", StringComparison.OrdinalIgnoreCase) ||
+        rid.StartsWith("any-", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Whether tar.xz may be produced for <paramref name="rid"/>. Windows-family rids
     /// (<c>win-*</c>) and portable <c>any-*</c> rids never produce tar.xz, regardless of
     /// the host OS; Unix-based rids may produce it. Explicit <c>tar.gz</c> declarations
@@ -65,7 +76,5 @@ public static class ArchiveFormats
     /// </summary>
     /// <param name="rid">The runtime identifier the archives are produced for.</param>
     /// <returns><see langword="true"/> when tar.xz is producible for the rid.</returns>
-    public static bool SupportsTarXz(string rid) =>
-        !rid.StartsWith("win", StringComparison.OrdinalIgnoreCase) &&
-        !rid.StartsWith("any-", StringComparison.OrdinalIgnoreCase);
+    public static bool SupportsTarXz(string rid) => !IsWindowsFamily(rid);
 }

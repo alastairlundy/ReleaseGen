@@ -6,6 +6,7 @@ namespace ReleaseGen.Tests;
 
 using System.Formats.Tar;
 using System.IO.Compression;
+using CliInvoke.Core;
 using CliInvoke.Core.Exceptions;
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
@@ -574,6 +575,36 @@ public class ArchiveTests
     }
 
     [Test]
+    public async Task Tar_xz_staging_never_overlaps_another_targets_archive()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        DirectoryInfo source = SourceFolderWithContent(workspace, out _);
+        FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-linux-x64.tar.xz"));
+
+        // A second target whose custom stem ends in .tar.xz.tar completes to the path the
+        // old fixed-suffix staging scheme would have used for this archive's staged product.
+        string otherArchive = Path.Combine(workspace.Root, "Alpha-linux-x64.tar.xz.tar.xz");
+        await File.WriteAllTextAsync(otherArchive, "other target archive");
+
+        _invoker.OnInvocation = configuration =>
+        {
+            string stagedTar = configuration.ArgumentList[0];
+            File.WriteAllText(stagedTar + ".xz", "fake xz product");
+            File.Delete(stagedTar);
+        };
+
+        await _archiver.CreateArchiveAsync(source, archive, ArchiveFormats.TarXz, CancellationToken.None);
+
+        await Assert.That(File.Exists(archive.FullName)).IsTrue();
+        await Assert.That(await File.ReadAllTextAsync(archive.FullName)).IsEqualTo("fake xz product");
+
+        // The other target's completed archive and the workspace survive staging untouched,
+        // and no private staging directory outlives the call.
+        await Assert.That(await File.ReadAllTextAsync(otherArchive)).IsEqualTo("other target archive");
+        await Assert.That(Directory.GetDirectories(workspace.Root, ".releasegen-tarxz-*").Length).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task A_timed_out_xz_child_fails_naming_the_archive_bound()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
@@ -944,6 +975,76 @@ public class ArchiveTests
     }
 
     [Test]
+    public async Task Empty_publish_output_directories_are_archived_as_directory_records()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": ["zip", "tar.gz"] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = MaterializePublishOutputWithEmptyDirectory;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            // The empty data/cache folder carries no files, so only a directory record keeps
+            // it in the archive; the zip entry name ends in a slash.
+            await using ZipArchive zip = await ZipFile.OpenReadAsync(
+                Path.Combine(workspace.Root, "release", "Alpha-linux-x64.zip"));
+            await Assert.That(zip.Entries.Select(static entry => entry.FullName))
+                .IsEquivalentTo(["publish-output.txt", "data/cache/"]);
+
+            // The same entry list serves tar.gz, where the record reads as a directory entry.
+            await using FileStream stream = File.OpenRead(
+                Path.Combine(workspace.Root, "release", "Alpha-linux-x64.tar.gz"));
+            await using GZipStream gzip = new(stream, CompressionMode.Decompress);
+            await using TarReader reader = new(gzip);
+
+            List<string> tarNames = [];
+            int directoryEntries = 0;
+
+            while (await reader.GetNextEntryAsync() is { } entry)
+            {
+                tarNames.Add(entry.Name.TrimEnd('/'));
+
+                if (entry.EntryType == TarEntryType.Directory)
+                {
+                    directoryEntries++;
+                }
+            }
+
+            await Assert.That(tarNames).IsEquivalentTo(["publish-output.txt", "data/cache"]);
+            await Assert.That(directoryEntries).IsEqualTo(1);
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_matching_an_empty_directory_fails()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "data/cache" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = MaterializePublishOutputWithEmptyDirectory;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("data/cache");
+            await Assert.That(console).Contains("empty publish-output directory");
+            await Assert.That(console).Contains("Fix:");
+        });
+    }
+
+    [Test]
     public async Task Package_kind_targets_ignore_extra_files()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
@@ -1173,6 +1274,30 @@ public class ArchiveTests
         await Assert.That(archivePath).IsNotNull();
 
         return archivePath!;
+    }
+
+    /// <summary>
+    /// A fake <c>dotnet publish</c> side effect that also creates an empty
+    /// <c>data/cache</c> folder inside the publish output, so archive tests can prove the
+    /// directory survives into the archives.
+    /// </summary>
+    /// <param name="configuration">The recorded publish invocation.</param>
+    private static void MaterializePublishOutputWithEmptyDirectory(ProcessConfiguration configuration)
+    {
+        RecordingProcessInvoker.MaterializePublishOutput(configuration);
+
+        IReadOnlyList<string> arguments = configuration.ArgumentList;
+
+        for (int i = 0; i < arguments.Count - 1; i++)
+        {
+            if (!string.Equals(arguments[i], "-o", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            Directory.CreateDirectory(Path.Combine(arguments[i + 1], "data", "cache"));
+            return;
+        }
     }
 
     private static DirectoryInfo SourceFolderWithContent(TestWorkspace workspace, out string[] expectedEntries)

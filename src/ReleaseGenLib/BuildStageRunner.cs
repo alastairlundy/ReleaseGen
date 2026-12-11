@@ -409,10 +409,12 @@ public sealed class BuildStageRunner : IBuildStageRunner
     }
 
     /// <summary>
-    /// Builds one (target, rid) archive entry list: publish-output files first, then each
-    /// declared extra at its destination. A missing extra source fails in both run modes.
-    /// Publish-output destinations exist only after a real publish, so the collision check
-    /// against them runs in execute mode; collisions among extras already failed at parse.
+    /// Builds one (target, rid) archive entry list: publish-output files, then empty
+    /// publish-output directories, then each declared extra at its destination. A missing
+    /// extra source fails in both run modes. Publish-output destinations exist only after a
+    /// real publish, so the collision check against them runs in execute mode; collisions
+    /// among extras already failed at parse. Destination comparison follows the rid:
+    /// case-insensitive for Windows-family rids, case-sensitive for Unix-based rids.
     /// </summary>
     /// <param name="target">The target whose extras join the archive.</param>
     /// <param name="rid">The runtime identifier of the archive.</param>
@@ -429,17 +431,14 @@ public sealed class BuildStageRunner : IBuildStageRunner
         StageRunMode runMode)
     {
         List<(string SourcePath, string EntryName)> entries = [];
-        HashSet<string> destinations = new(StringComparer.Ordinal);
+        StringComparison comparison = ArchiveDestinations.ComparisonFor(rid);
+        HashSet<string> destinations = new(ArchiveDestinations.ComparerFor(comparison));
+        HashSet<string> directoryDestinations = new(ArchiveDestinations.ComparerFor(comparison));
         string subject = $"build: target '{target.Project}' with runtime identifier '{rid}'";
 
         if (runMode == StageRunMode.Execute && Directory.Exists(outputDirectory.FullName))
         {
-            foreach (string file in Directory.EnumerateFiles(outputDirectory.FullName, "*", SearchOption.AllDirectories))
-            {
-                string entryName = Path.GetRelativePath(outputDirectory.FullName, file).Replace('\\', '/');
-                entries.Add((file, entryName));
-                destinations.Add(entryName);
-            }
+            AddPublishOutputEntries(entries, destinations, directoryDestinations, outputDirectory);
         }
 
         foreach (ExtraFile extra in target.ExtraFiles)
@@ -461,7 +460,14 @@ public sealed class BuildStageRunner : IBuildStageRunner
                     $"{subject} declares 'extraFiles' destination '{destination}', which collides with a publish-output file or another extra file. Fix: give the extra file a distinct 'destination' in 'extraFiles'.");
             }
 
-            if (ArchiveDestinations.HasAncestorOrDescendant(destinations, destination))
+            if (directoryDestinations.Contains(destination))
+            {
+                throw new BuildStageException(
+                    $"{subject} declares 'extraFiles' destination '{destination}', which collides with an empty publish-output directory. Fix: give the extra file a distinct 'destination' in 'extraFiles'.");
+            }
+
+            if (ArchiveDestinations.HasAncestorOrDescendant(destinations, destination, comparison) ||
+                ArchiveDestinations.IsParentOfAny(destination, directoryDestinations, comparison))
             {
                 throw new BuildStageException(
                     $"{subject} declares 'extraFiles' destination '{destination}', which is a parent or child of a publish-output file or another extra file. Fix: use a destination that does not overlap another archive path.");
@@ -471,6 +477,45 @@ public sealed class BuildStageRunner : IBuildStageRunner
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// Adds the publish-output files and empty directories under <paramref name="outputDirectory"/>
+    /// to the entry list. File destinations join <paramref name="destinations"/>; directory
+    /// paths join <paramref name="directoryDestinations"/> without the trailing slash each
+    /// entry name carries. A directory holding only empty subdirectories gets no record of
+    /// its own: the subdirectory records recreate it on extraction.
+    /// </summary>
+    /// <param name="entries">The entry list being built.</param>
+    /// <param name="destinations">The file destinations already claimed.</param>
+    /// <param name="directoryDestinations">The empty-directory paths already claimed.</param>
+    /// <param name="outputDirectory">The rid's publish output folder.</param>
+    private static void AddPublishOutputEntries(
+        List<(string SourcePath, string EntryName)> entries,
+        HashSet<string> destinations,
+        HashSet<string> directoryDestinations,
+        DirectoryInfo outputDirectory)
+    {
+        foreach (string file in Directory.EnumerateFiles(outputDirectory.FullName, "*", SearchOption.AllDirectories))
+        {
+            string entryName = Path.GetRelativePath(outputDirectory.FullName, file).Replace('\\', '/');
+            entries.Add((file, entryName));
+            destinations.Add(entryName);
+        }
+
+        // Empty directories carry no files, so file enumeration alone would drop them from
+        // every archive. Each one joins the entry list as a directory record.
+        foreach (string directory in Directory.EnumerateDirectories(outputDirectory.FullName, "*", SearchOption.AllDirectories))
+        {
+            if (Directory.EnumerateFileSystemEntries(directory).Any())
+            {
+                continue;
+            }
+
+            string directoryName = Path.GetRelativePath(outputDirectory.FullName, directory).Replace('\\', '/');
+            entries.Add((directory, directoryName + "/"));
+            directoryDestinations.Add(directoryName);
+        }
     }
 
     /// <summary>

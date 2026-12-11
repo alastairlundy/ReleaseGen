@@ -163,7 +163,9 @@ public sealed class ManifestLoader : IManifestLoader
     /// source names a file. A destination must be a relative path in normalized form, using
     /// forward slashes and no dot or parent segments. One target may not claim a destination
     /// twice, or claim one that is a parent or child of another destination, whether the entry
-    /// declares it or defaults it to the source file name.
+    /// declares it or defaults it to the source file name. Destination comparison follows the
+    /// Manifest's RIDs: case-insensitive when any declared RID is Windows-family, so exact and
+    /// overlapping destinations collide the same way on the file systems those archives use.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <exception cref="ManifestException">An extra-file entry is null, its source is empty or names no file, or its destination is invalid, duplicated, or overlapping another.</exception>
@@ -177,7 +179,9 @@ public sealed class ManifestLoader : IManifestLoader
                     $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' as null; provide an array of file entries.");
             }
 
-            HashSet<string> destinations = new(StringComparer.Ordinal);
+            StringComparison comparison =
+                ArchiveDestinations.ComparisonForRids(manifest.Build.RuntimeIdentifiers);
+            HashSet<string> destinations = new(ArchiveDestinations.ComparerFor(comparison));
 
             foreach (ExtraFile? extra in target.ExtraFiles)
             {
@@ -215,7 +219,7 @@ public sealed class ManifestLoader : IManifestLoader
                         $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}' more than once. Fix: give each extra file a distinct destination.");
                 }
 
-                if (ArchiveDestinations.HasAncestorOrDescendant(destinations, destination))
+                if (ArchiveDestinations.HasAncestorOrDescendant(destinations, destination, comparison))
                 {
                     throw new ManifestException(
                         $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}', which is a parent or child of another destination. Fix: use destinations that do not overlap.");

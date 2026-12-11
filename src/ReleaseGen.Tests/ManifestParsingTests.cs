@@ -911,6 +911,39 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task Case_differing_extra_file_destinations_fail_parse_for_a_windows_rid()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "Docs/LICENSE.txt" }, { "source": "other/LICENSE.txt", "destination": "docs/license.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }"""));
+
+        // Windows-family RIDs compare destinations case-insensitively, so the two spellings
+        // claim one destination on the file systems those archives extract to.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task Case_differing_ancestor_extra_file_destinations_fail_parse_for_a_windows_rid()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "DOCS" }, { "source": "other/LICENSE.txt", "destination": "docs/license.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }"""));
+
+        await Assert.That(exception.Message).Contains("parent or child");
+    }
+
+    [Test]
+    public async Task Case_differing_extra_file_destinations_validate_for_a_unix_rid()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "Docs/LICENSE.txt" }, { "source": "other/LICENSE.txt", "destination": "docs/license.txt" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] } }""");
+
+        // Unix-based RIDs keep case-sensitive comparison, so both spellings stay distinct.
+        await Assert.That(manifest.Targets[0].ExtraFiles.Length).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task An_unknown_member_in_an_extra_file_entry_fails_strict_parse()
     {
         ManifestException exception = Capture.Exception<ManifestException>(
