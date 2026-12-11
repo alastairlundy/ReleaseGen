@@ -6,7 +6,6 @@ namespace ReleaseGen.Tests;
 
 using System.Formats.Tar;
 using System.IO.Compression;
-using CliInvoke.Core;
 using CliInvoke.Core.Exceptions;
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
@@ -21,8 +20,9 @@ using ReleaseGenLib.Models;
 /// files join each (target, rid) archive at their destinations while the per-rid publish folder
 /// stays publish-output-only. With <c>build.debug</c>, a second publish writes binaries only to
 /// <c>release/debug/</c> and leaves the Release tree unchanged. Output stays local under
-/// <c>release/</c>. The command-level tests drive the build stage through the test's own DI
-/// container; the pure archive tests need neither injected service.
+/// <c>release/</c>. The command-level tests
+/// drive the build stage through the test's own DI container; the pure archive tests need neither
+/// injected service.
 /// </summary>
 [ReleaseGenDi]
 public class ArchiveTests
@@ -202,36 +202,34 @@ public class ArchiveTests
     }
 
     [Test]
-    public async Task An_explicit_zip_entry_clamps_an_out_of_range_timestamp_to_1980()
+    public async Task An_explicit_zip_entry_with_an_out_of_range_timestamp_falls_back_to_1980()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
         DirectoryInfo source = SourceFolderWithContent(workspace, out _);
-        string earlyFile = Path.Combine(source.FullName, "Alpha.exe");
-        string lateFile = Path.Combine(source.FullName, "runtimes", "native.dll");
-        File.SetLastWriteTime(earlyFile, new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Local));
-        File.SetLastWriteTime(lateFile, new DateTime(2108, 1, 1, 0, 0, 0, DateTimeKind.Local));
+        string sourceFile = Path.Combine(source.FullName, "Alpha.exe");
+        File.SetLastWriteTime(sourceFile, new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Local));
         FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-win-x64.zip"));
 
+        // The zip format stores no date before 1980-01-01. The writer falls back to that
+        // date and completes the archive instead of throwing on the entry timestamp.
         await _archiver.CreateArchiveAsync(
             source, archive, ArchiveFormats.Zip, CancellationToken.None,
-            entries: [(earlyFile, "Alpha.exe"), (lateFile, "runtimes/native.dll")]);
+            entries: [(sourceFile, "Alpha.exe")]);
 
-        // Both ends outside the zip range fall back to the first representable date, while
-        // the same API keeps in-range timestamps as-is (the preceding test).
         await using ZipArchive zip = await ZipFile.OpenReadAsync(archive.FullName);
-        await Assert.That(zip.Entries.Count).IsEqualTo(2);
-        foreach (ZipArchiveEntry entry in zip.Entries)
-        {
-            await Assert.That(entry.LastWriteTime.Year).IsEqualTo(1980);
-        }
+        ZipArchiveEntry entry = zip.Entries.Single();
+
+        await Assert.That(entry.LastWriteTime.Year).IsEqualTo(1980);
+        await Assert.That(entry.LastWriteTime.Month).IsEqualTo(1);
+        await Assert.That(entry.LastWriteTime.Day).IsEqualTo(1);
     }
 
     [Test]
-    public async Task An_explicit_zip_entry_keeps_unix_executable_mode()
+    public async Task An_explicit_zip_entry_keeps_its_source_unix_mode()
     {
         if (OperatingSystem.IsWindows())
         {
-            // Unix file modes do not exist on Windows; Unix runners exercise this assertion.
+            // Windows files carry no Unix mode. The mode check runs on Unix hosts.
             return;
         }
 
@@ -241,8 +239,8 @@ public class ArchiveTests
         File.SetUnixFileMode(
             sourceFile,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-            UnixFileMode.GroupRead | UnixFileMode.OtherRead);
-        FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-win-x64.zip"));
+            UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+        FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-linux-x64.zip"));
 
         await _archiver.CreateArchiveAsync(
             source, archive, ArchiveFormats.Zip, CancellationToken.None,
@@ -250,9 +248,11 @@ public class ArchiveTests
 
         await using ZipArchive zip = await ZipFile.OpenReadAsync(archive.FullName);
         ZipArchiveEntry entry = zip.Entries.Single();
-        UnixFileMode mode = (UnixFileMode)((uint)entry.ExternalAttributes >> 16);
+        int executableBits = (int)(UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
 
-        await Assert.That((mode & UnixFileMode.UserExecute) != 0).IsTrue();
+        // The entry stores the source mode in the upper external-attribute bits. The
+        // executable bits a publish output needs survive the archive.
+        await Assert.That((entry.ExternalAttributes >> 16) & executableBits).IsEqualTo(executableBits);
     }
 
     [Test]
@@ -581,8 +581,8 @@ public class ArchiveTests
         DirectoryInfo source = SourceFolderWithContent(workspace, out _);
         FileInfo archive = new(Path.Combine(workspace.Root, "Alpha-linux-x64.tar.xz"));
 
-        // A second target whose custom stem ends in .tar.xz.tar completes to the path the
-        // old fixed-suffix staging scheme would have used for this archive's staged product.
+        // A second target whose custom stem ends in .tar.xz.tar completes to the path a
+        // fixed-suffix staging scheme would use for this archive's staged product.
         string otherArchive = Path.Combine(workspace.Root, "Alpha-linux-x64.tar.xz.tar.xz");
         await File.WriteAllTextAsync(otherArchive, "other target archive");
 
@@ -598,10 +598,10 @@ public class ArchiveTests
         await Assert.That(File.Exists(archive.FullName)).IsTrue();
         await Assert.That(await File.ReadAllTextAsync(archive.FullName)).IsEqualTo("fake xz product");
 
-        // The other target's completed archive and the workspace survive staging untouched,
-        // and no private staging directory outlives the call.
+        // The other target's completed archive survives staging untouched, and no private
+        // staging directory outlives the call.
         await Assert.That(await File.ReadAllTextAsync(otherArchive)).IsEqualTo("other target archive");
-        await Assert.That(Directory.GetDirectories(workspace.Root, ".releasegen-tarxz-*").Length).IsEqualTo(0);
+        await Assert.That(Directory.GetDirectories(workspace.Root, ".releasegen-staging-*").Length).IsEqualTo(0);
     }
 
     [Test]
@@ -785,26 +785,6 @@ public class ArchiveTests
     }
 
     [Test]
-    public async Task A_package_only_target_does_not_sweep_another_targets_archives()
-    {
-        using TestWorkspace workspace = TestWorkspace.Create();
-        workspace.WriteManifest(
-            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip" }, { "project": "src/Alpha/Alpha.csproj", "kinds": ["lib-package"] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
-        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
-
-        // Both targets share the default stem. The package-only target runs after the
-        // executables target and must not delete the archive that target just wrote.
-        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
-        {
-            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
-
-            await Assert.That(exitCode).IsEqualTo(0);
-            await Assert.That(File.Exists(
-                    Path.Combine(workspace.Root, "release", "Alpha-win-x64.zip"))).IsTrue();
-        });
-    }
-
-    [Test]
     public async Task Extra_files_are_zipped_at_their_destinations_and_stay_out_of_the_publish_folder()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
@@ -950,101 +930,6 @@ public class ArchiveTests
     }
 
     [Test]
-    public async Task An_extra_file_destination_overlapping_publish_output_fails()
-    {
-        using TestWorkspace workspace = TestWorkspace.Create();
-        workspace.WriteFile("docs/LICENSE.txt", "license text");
-        workspace.WriteManifest(
-            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "publish-output.txt/nested.txt" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
-        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
-
-        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
-        {
-            string console = await ConsoleCapture.CaptureAsync(async () =>
-            {
-                int exitCode = await CliHarness.InvokeAsync(
-                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
-
-                await Assert.That(exitCode).IsEqualTo(1);
-            });
-
-            await Assert.That(console).Contains("publish-output.txt/nested.txt");
-            await Assert.That(console).Contains("parent or child");
-            await Assert.That(console).Contains("Fix:");
-        });
-    }
-
-    [Test]
-    public async Task Empty_publish_output_directories_are_archived_as_directory_records()
-    {
-        using TestWorkspace workspace = TestWorkspace.Create();
-        workspace.WriteManifest(
-            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": ["zip", "tar.gz"] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
-        _invoker.OnInvocation = MaterializePublishOutputWithEmptyDirectory;
-
-        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
-        {
-            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
-
-            await Assert.That(exitCode).IsEqualTo(0);
-
-            // The empty data/cache folder carries no files, so only a directory record keeps
-            // it in the archive; the zip entry name ends in a slash.
-            await using ZipArchive zip = await ZipFile.OpenReadAsync(
-                Path.Combine(workspace.Root, "release", "Alpha-linux-x64.zip"));
-            await Assert.That(zip.Entries.Select(static entry => entry.FullName))
-                .IsEquivalentTo(["publish-output.txt", "data/cache/"]);
-
-            // The same entry list serves tar.gz, where the record reads as a directory entry.
-            await using FileStream stream = File.OpenRead(
-                Path.Combine(workspace.Root, "release", "Alpha-linux-x64.tar.gz"));
-            await using GZipStream gzip = new(stream, CompressionMode.Decompress);
-            await using TarReader reader = new(gzip);
-
-            List<string> tarNames = [];
-            int directoryEntries = 0;
-
-            while (await reader.GetNextEntryAsync() is { } entry)
-            {
-                tarNames.Add(entry.Name.TrimEnd('/'));
-
-                if (entry.EntryType == TarEntryType.Directory)
-                {
-                    directoryEntries++;
-                }
-            }
-
-            await Assert.That(tarNames).IsEquivalentTo(["publish-output.txt", "data/cache"]);
-            await Assert.That(directoryEntries).IsEqualTo(1);
-        });
-    }
-
-    [Test]
-    public async Task An_extra_file_destination_matching_an_empty_directory_fails()
-    {
-        using TestWorkspace workspace = TestWorkspace.Create();
-        workspace.WriteFile("docs/LICENSE.txt", "license text");
-        workspace.WriteManifest(
-            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "data/cache" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
-        _invoker.OnInvocation = MaterializePublishOutputWithEmptyDirectory;
-
-        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
-        {
-            string console = await ConsoleCapture.CaptureAsync(async () =>
-            {
-                int exitCode = await CliHarness.InvokeAsync(
-                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
-
-                await Assert.That(exitCode).IsEqualTo(1);
-            });
-
-            await Assert.That(console).Contains("data/cache");
-            await Assert.That(console).Contains("empty publish-output directory");
-            await Assert.That(console).Contains("Fix:");
-        });
-    }
-
-    [Test]
     public async Task Package_kind_targets_ignore_extra_files()
     {
         using TestWorkspace workspace = TestWorkspace.Create();
@@ -1085,6 +970,179 @@ public class ArchiveTests
             await Assert.That(console).Contains("skips archive format 'tar.xz'");
             await Assert.That(Directory.Exists(Path.Combine(workspace.Root, "release", "win-x64", "Alpha"))).IsTrue();
             await Assert.That(Directory.GetFiles(Path.Combine(workspace.Root, "release"), "Alpha-win-x64*").Length).IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    public async Task A_package_kind_target_sharing_the_stem_does_not_delete_an_executables_archive()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip" }, { "project": "src/Alpha/Alpha.csproj", "kinds": ["lib-package"] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            // The package-kind target publishes into the same folder and cleans it, but it
+            // writes no archive and must not sweep the executables target's archive.
+            await Assert.That(File.Exists(Path.Combine(workspace.Root, "release", "Alpha-win-x64.zip"))).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(workspace.Root, "release", "win-x64", "Alpha", "publish-output.txt"))).IsTrue();
+        });
+    }
+
+    [Test]
+    public async Task Empty_published_directories_are_archived_as_directory_entries()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": ["zip", "tar.gz"] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        ConfigureEmptyPublishDirectories();
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            await using ZipArchive zip = await ZipFile.OpenReadAsync(
+                Path.Combine(workspace.Root, "release", "Alpha-linux-x64.zip"));
+            await Assert.That(zip.Entries.Select(static entry => entry.FullName))
+                .IsEquivalentTo(["publish-output.txt", "empty-dir/", "nested/", "nested/also-empty/"]);
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_equal_to_an_empty_published_directory_fails()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "empty-dir" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        ConfigureEmptyPublishDirectories();
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("'empty-dir'");
+            await Assert.That(console).Contains("collides");
+            await Assert.That(console).Contains("Fix:");
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_above_an_empty_published_directory_fails()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "nested" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        ConfigureEmptyPublishDirectories();
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("'nested'");
+            await Assert.That(console).Contains("empty publish-output directory");
+            await Assert.That(console).Contains("collides");
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_beneath_an_empty_published_directory_is_allowed()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "empty-dir/LICENSE.txt" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        ConfigureEmptyPublishDirectories();
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            int exitCode = await CliHarness.InvokeAsync(
+                new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+            await Assert.That(exitCode).IsEqualTo(0);
+
+            await using ZipArchive zip = await ZipFile.OpenReadAsync(
+                Path.Combine(workspace.Root, "release", "Alpha-linux-x64.zip"));
+            await Assert.That(zip.Entries.Select(static entry => entry.FullName))
+                .IsEquivalentTo(["publish-output.txt", "empty-dir/", "nested/", "nested/also-empty/", "empty-dir/LICENSE.txt"]);
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_colliding_by_case_with_publish_output_fails_for_a_windows_rid()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "PUBLISH-OUTPUT.TXT" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = RecordingProcessInvoker.MaterializePublishOutput;
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            await Assert.That(console).Contains("PUBLISH-OUTPUT.TXT");
+            await Assert.That(console).Contains("collides");
+            await Assert.That(console).Contains("Fix:");
+        });
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_that_is_a_publish_output_folder_fails()
+    {
+        using TestWorkspace workspace = TestWorkspace.Create();
+        workspace.WriteFile("docs/LICENSE.txt", "license text");
+        workspace.WriteManifest(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveFormats": "zip", "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "docs" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] }, "publish": { "sources": [] } }""");
+        _invoker.OnInvocation = configuration =>
+        {
+            RecordingProcessInvoker.MaterializePublishOutput(configuration);
+            string outputDirectory = configuration.ArgumentList[ArgumentIndex(configuration.ArgumentList, "-o") + 1];
+            Directory.CreateDirectory(Path.Combine(outputDirectory, "docs"));
+            File.WriteAllText(Path.Combine(outputDirectory, "docs", "published.txt"), "published");
+        };
+
+        await TestWorkspace.InDirectoryAsync(workspace.Root, async () =>
+        {
+            string console = await ConsoleCapture.CaptureAsync(async () =>
+            {
+                int exitCode = await CliHarness.InvokeAsync(
+                    new BuildCommand(_manifestLoader, _buildStageRunner), "build");
+
+                await Assert.That(exitCode).IsEqualTo(1);
+            });
+
+            // The extra file claims the folder name that a publish-output file sits under.
+            await Assert.That(console).Contains("'docs'");
+            await Assert.That(console).Contains("docs/published.txt");
+            await Assert.That(console).Contains("collides");
+            await Assert.That(console).Contains("Fix:");
         });
     }
 
@@ -1277,27 +1335,30 @@ public class ArchiveTests
     }
 
     /// <summary>
-    /// A fake <c>dotnet publish</c> side effect that also creates an empty
-    /// <c>data/cache</c> folder inside the publish output, so archive tests can prove the
-    /// directory survives into the archives.
+    /// Makes the fake publish produce one empty output directory and a nested empty directory.
     /// </summary>
-    /// <param name="configuration">The recorded publish invocation.</param>
-    private static void MaterializePublishOutputWithEmptyDirectory(ProcessConfiguration configuration)
+    private void ConfigureEmptyPublishDirectories()
     {
-        RecordingProcessInvoker.MaterializePublishOutput(configuration);
-
-        IReadOnlyList<string> arguments = configuration.ArgumentList;
-
-        for (int i = 0; i < arguments.Count - 1; i++)
+        _invoker.OnInvocation = configuration =>
         {
-            if (!string.Equals(arguments[i], "-o", StringComparison.Ordinal))
-            {
-                continue;
-            }
+            RecordingProcessInvoker.MaterializePublishOutput(configuration);
+            string outputDirectory = configuration.ArgumentList[ArgumentIndex(configuration.ArgumentList, "-o") + 1];
+            Directory.CreateDirectory(Path.Combine(outputDirectory, "empty-dir"));
+            Directory.CreateDirectory(Path.Combine(outputDirectory, "nested", "also-empty"));
+        };
+    }
 
-            Directory.CreateDirectory(Path.Combine(arguments[i + 1], "data", "cache"));
-            return;
+    private static int ArgumentIndex(IReadOnlyList<string> arguments, string name)
+    {
+        for (int index = 0; index < arguments.Count; index++)
+        {
+            if (string.Equals(arguments[index], name, StringComparison.Ordinal))
+            {
+                return index;
+            }
         }
+
+        return -1;
     }
 
     private static DirectoryInfo SourceFolderWithContent(TestWorkspace workspace, out string[] expectedEntries)

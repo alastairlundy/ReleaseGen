@@ -49,7 +49,9 @@ public sealed class ManifestTarget
     /// <summary>
     /// Files added to this target's executables-kind archives. Each source path resolves from
     /// the manifest's directory, and each destination is an archive-root-relative path that
-    /// defaults to the source file name. Package-kind targets ignore this key.
+    /// defaults to the source file name. Package-kind targets skip packing and source-existence
+    /// checks for these entries, but each entry still passes parse-time validation, including
+    /// the check that source is not empty.
     /// </summary>
     [JsonPropertyName("extraFiles")]
     public ExtraFile[] ExtraFiles { get; set; } = [];

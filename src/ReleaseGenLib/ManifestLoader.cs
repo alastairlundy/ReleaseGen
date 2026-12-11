@@ -159,36 +159,46 @@ public sealed class ManifestLoader : IManifestLoader
     }
 
     /// <summary>
-    /// Checks each target's extra-file shape at parse time. An entry must be an object whose
-    /// source names a file. A destination must be a relative path in normalized form, using
-    /// forward slashes and no dot or parent segments. One target may not claim a destination
-    /// twice, or claim one that is a parent or child of another destination, whether the entry
-    /// declares it or defaults it to the source file name. Destination comparison follows the
-    /// Manifest's RIDs: case-insensitive when any declared RID is Windows-family, so exact and
-    /// overlapping destinations collide the same way on the file systems those archives use.
+    /// Checks each target's extra-file shape at parse time. A source must name a file. A
+    /// destination must be a relative path in normalized form, using forward slashes and no
+    /// dot or parent segments and no segment ending in a period or space. One target may not
+    /// claim the same destination twice, whether the entry declares it or defaults it to the
+    /// source file name. One destination also may not pass through a file another destination
+    /// names. Destination comparison follows each target's resolved writable formats: a
+    /// target that produces an archive for a Windows-family rid compares destinations
+    /// without regard to case, and a target producing only non-Windows archives compares
+    /// them exactly.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
-    /// <exception cref="ManifestException">An extra-file entry is null, its source is empty or names no file, or its destination is invalid, duplicated, or overlapping another.</exception>
+    /// <exception cref="ManifestException">An extra file entry is null, has an empty source, has a source with no file name, or has an invalid or conflicting destination.</exception>
     private static void ValidateExtraFiles(Manifest manifest)
     {
+        if (manifest.Build.RuntimeIdentifiers is null ||
+            manifest.Build.RuntimeIdentifiers.Any(static rid => rid is null))
+        {
+            throw new ManifestException(
+                "Manifest parse failed: the 'build.runtimeIdentifiers' field is invalid; it must be an array of runtime identifier strings without null entries.");
+        }
+
         foreach (ManifestTarget target in manifest.Targets)
         {
+            StringComparison comparison = ProducesWindowsArchive(manifest, target)
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
             if (target.ExtraFiles is null)
             {
                 throw new ManifestException(
                     $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' as null; provide an array of file entries.");
             }
 
-            StringComparison comparison =
-                ArchiveDestinations.ComparisonForRids(manifest.Build.RuntimeIdentifiers);
-            HashSet<string> destinations = new(ArchiveDestinations.ComparerFor(comparison));
+            List<string> destinations = [];
 
             foreach (ExtraFile? extra in target.ExtraFiles)
             {
                 if (extra is null)
                 {
                     throw new ManifestException(
-                        $"Manifest parse failed: the target '{target.Project}' declares a null 'extraFiles' entry. Fix: give the entry an object with a 'source'.");
+                        $"Manifest parse failed: the target '{target.Project}' declares a null 'extraFiles' entry. Fix: provide an object with a 'source' file name for each entry.");
                 }
 
                 if (string.IsNullOrWhiteSpace(extra.Source))
@@ -197,60 +207,125 @@ public sealed class ManifestLoader : IManifestLoader
                         $"Manifest parse failed: the target '{target.Project}' declares an 'extraFiles' entry with an empty 'source'. Fix: name a file relative to the manifest's directory.");
                 }
 
-                string? sourceFileName = SourceFileName(extra.Source);
-
-                if (sourceFileName is null)
-                {
-                    throw new ManifestException(
-                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' source '{extra.Source}', which does not name a file. Fix: name the file relative to the manifest's directory.");
-                }
-
+                // The source basename is derived and validated whether or not a destination is
+                // declared, so a source naming no file fails here either way; an explicit
+                // destination is preserved and the basename is used only when it is omitted.
+                string sourceFileName = SourceFileName(extra.Source, target.Project);
                 string destination = extra.Destination ?? sourceFileName;
 
                 if (!IsNormalizedArchivePath(destination))
                 {
                     throw new ManifestException(
-                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}', which is not a normalized archive-relative path. Fix: use a relative path with forward slashes and no '.' or '..' segments.");
+                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}', which is not a normalized archive-relative path. Fix: use a relative path with forward slashes and no '.' or '..' segments and no segment ending in a period or space.");
                 }
 
-                if (!destinations.Add(destination))
+                string? conflicting = destinations.FirstOrDefault(
+                    existing => DestinationsConflict(destination, existing, comparison));
+
+                if (conflicting is not null)
                 {
+                    if (destination.Equals(conflicting, comparison))
+                    {
+                        throw new ManifestException(
+                            $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}' more than once. Fix: give each extra file a distinct destination.");
+                    }
+
                     throw new ManifestException(
-                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}' more than once. Fix: give each extra file a distinct destination.");
+                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}', which conflicts with '{conflicting}'. One destination is a file that the other uses as a folder. Fix: give each extra file a distinct destination.");
                 }
 
-                if (ArchiveDestinations.HasAncestorOrDescendant(destinations, destination, comparison))
-                {
-                    throw new ManifestException(
-                        $"Manifest parse failed: the target '{target.Project}' declares 'extraFiles' destination '{destination}', which is a parent or child of another destination. Fix: use destinations that do not overlap.");
-                }
+                destinations.Add(destination);
             }
         }
     }
 
     /// <summary>
+    /// Reports whether <paramref name="target"/> produces an archive for a Windows-family
+    /// rid: at least one declared rid starts with <c>win</c> and the target's resolved formats
+    /// for that rid include a writable format (not <c>none</c>, and not a <c>tar.xz</c> that
+    /// rid cannot produce). Resolution mirrors the build stage: the rid's map entry, then the
+    /// flat list, then the rid OS family defaults.
+    /// </summary>
+    /// <param name="manifest">The parsed manifest, holding the declared rids.</param>
+    /// <param name="target">The target whose resolved formats are checked.</param>
+    /// <returns><see langword="true"/> when the target produces a Windows archive.</returns>
+    private static bool ProducesWindowsArchive(Manifest manifest, ManifestTarget target) =>
+        manifest.Build.RuntimeIdentifiers.Any(rid =>
+            rid.StartsWith("win", StringComparison.OrdinalIgnoreCase) &&
+            ResolvedArchiveFormats(target, rid).Any(format => IsWritableArchiveFormat(format, rid)));
+
+    /// <summary>
+    /// Resolves one target's archive formats for one rid exactly as the build stage does.
+    /// </summary>
+    /// <param name="target">The target whose formats resolve.</param>
+    /// <param name="rid">The runtime identifier.</param>
+    /// <returns>The resolved format list for the rid.</returns>
+    private static string[] ResolvedArchiveFormats(ManifestTarget target, string rid) =>
+        target.ArchiveFormats.PerRid is { } perRid &&
+        perRid.TryGetValue(rid, out string[]? mappedFormats)
+            ? mappedFormats
+            : target.ArchiveFormats.Formats.Length > 0
+                ? target.ArchiveFormats.Formats
+                : ArchiveFormats.DefaultsFor(rid);
+
+    /// <summary>
+    /// Reports whether one resolved format produces an archive for a rid.
+    /// </summary>
+    /// <param name="archiveFormat">One resolved archive format.</param>
+    /// <param name="rid">The runtime identifier.</param>
+    /// <returns><see langword="true"/> when the format writes an archive for the rid.</returns>
+    private static bool IsWritableArchiveFormat(string archiveFormat, string rid) =>
+        !string.Equals(archiveFormat, ArchiveFormats.None, StringComparison.Ordinal) &&
+        !(string.Equals(archiveFormat, ArchiveFormats.TarXz, StringComparison.Ordinal) &&
+          !ArchiveFormats.SupportsTarXz(rid));
+
+    /// <summary>
+    /// Reports whether two archive destinations cannot both exist in one archive. The
+    /// destinations conflict when they are equal, or when one passes through the other as a
+    /// folder. Sibling destinations under one folder do not conflict.
+    /// </summary>
+    /// <param name="destination">One destination, with forward slashes.</param>
+    /// <param name="other">The other destination, with forward slashes.</param>
+    /// <param name="comparison">The comparison the declared rids require.</param>
+    /// <returns><see langword="true"/> when the destinations conflict.</returns>
+    private static bool DestinationsConflict(string destination, string other, StringComparison comparison) =>
+        destination.Equals(other, comparison) ||
+        destination.StartsWith(other + "/", comparison) ||
+        other.StartsWith(destination + "/", comparison);
+
+    /// <summary>
     /// Takes the file name from a source path with either slash form, so an omitted destination
-    /// resolves the same way on every host OS. A source with no path segment yields null so
-    /// validation can name the target and the source that has no file name.
+    /// resolves the same way on every host OS.
     /// </summary>
     /// <param name="source">The declared source path.</param>
-    /// <returns>The last non-empty path segment, or null when the source names no file.</returns>
-    private static string? SourceFileName(string source)
+    /// <param name="target">The target project value, for the error wording.</param>
+    /// <returns>The last non-empty path segment.</returns>
+    /// <exception cref="ManifestException">The source contains no file name segment.</exception>
+    private static string SourceFileName(string source, string target)
     {
         string[] segments = source.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
-        return segments.Length == 0 ? null : segments[^1];
+
+        if (segments.Length == 0)
+        {
+            throw new ManifestException(
+                $"Manifest parse failed: the target '{target}' declares an 'extraFiles' entry whose 'source' value '{source}' contains no file name. Fix: name a file relative to the manifest's directory.");
+        }
+
+        return segments[^1];
     }
 
     /// <summary>
     /// Reports whether a destination is already a normalized archive path: relative, using
-    /// forward slashes, with no empty segment, dot segment, parent segment, or drive prefix.
-    /// Checking each segment rejects shortcuts such as './file.txt'.
+    /// forward slashes, with no empty segment, dot segment, parent segment, segment ending
+    /// in a period or space, drive prefix, or embedded NUL character. Checking each segment
+    /// rejects shortcuts such as './file.txt'.
     /// </summary>
     /// <param name="destination">The declared or defaulted destination.</param>
     /// <returns><see langword="true"/> when the destination can be an archive entry name.</returns>
     private static bool IsNormalizedArchivePath(string destination)
     {
         if (string.IsNullOrWhiteSpace(destination) ||
+            destination.Contains('\0') ||
             destination[0] == '/' ||
             destination[^1] == '/' ||
             destination.Contains('\\') ||
@@ -262,6 +337,7 @@ public sealed class ManifestLoader : IManifestLoader
         foreach (string segment in destination.Split('/'))
         {
             if (segment.Length == 0 ||
+                segment[^1] is '.' or ' ' ||
                 string.Equals(segment, ".", StringComparison.Ordinal) ||
                 string.Equals(segment, "..", StringComparison.Ordinal))
             {
@@ -281,13 +357,13 @@ public sealed class ManifestLoader : IManifestLoader
     /// Stage timeout must fall within the cap, and the build section's archive timeout within its
     /// smaller cap; risky-but-legal Stage values only emit advisory warnings. A declared archive
     /// name template uses only known tokens, is a plain file name, and carries <c>{rid}</c> when
-    /// the Manifest declares more than one rid; no two executables targets may resolve to the
-    /// same archive stem across all target/RID pairs. The build stage resolves absent-key
-    /// defaults, so validation leaves those keys untouched.
+    /// the Manifest declares more than one rid; no two (target, rid) pairs may resolve to the
+    /// same archive stem. The build stage resolves absent-key defaults, so
+    /// validation leaves those keys untouched.
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <param name="manifestFile">The manifest file, for resolving the targets' relative project paths.</param>
-    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid or two executables targets resolve to the same archive stem, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
+    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid or two (target, rid) pairs resolve to the same archive stem, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
@@ -343,18 +419,22 @@ public sealed class ManifestLoader : IManifestLoader
     /// <summary>
     /// Checks every executables target's resolved archive stems: each stem must stay a plain
     /// file name after token substitution (a runtime identifier can smuggle a separator in),
-    /// and no two executables targets may resolve to the same stem anywhere in the tree. A
-    /// shared stem would let a later target's stale sweep delete, and its archives overwrite,
-    /// an earlier target's. The stem alone is the reservation key, so the resolved archive
-    /// format does not make a shared name safe. Package-kind targets write no archives, so a
-    /// project split across kinds keeps its shared default stem without tripping this check.
+    /// and no two (target, rid) pairs may resolve to the same stem. An archive path is the
+    /// stem plus a format extension under the release folder, so a shared stem would let a
+    /// later pair's stale sweep delete, and its archives overwrite, an earlier pair's
+    /// archives. The rid takes no part in the ownership key, because the file name carries
+    /// the rid only when the stem itself contains it; ownership is still per (target, rid)
+    /// pair, so case-equivalent rid declarations on one target are distinct pairs whose
+    /// stems collide. Package-kind targets write no
+    /// archives, so a project split across kinds keeps its shared default stem without
+    /// tripping this check.
     /// </summary>
     /// <param name="manifest">The parsed manifest, holding the targets and declared rids.</param>
     /// <param name="baseDirectory">The manifest's directory, for resolving directory-form project paths.</param>
-    /// <exception cref="ManifestException">A resolved stem is not a plain file name, or two executables targets share one.</exception>
+    /// <exception cref="ManifestException">A resolved stem is not a plain file name, or two (target, rid) pairs share one.</exception>
     private void ValidateArchiveNameStems(Manifest manifest, string baseDirectory)
     {
-        Dictionary<string, ManifestTarget> stems = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, (ManifestTarget Target, string Rid)> stemOwners = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (ManifestTarget target in manifest.Targets)
         {
@@ -376,16 +456,19 @@ public sealed class ManifestLoader : IManifestLoader
                         $"Manifest validation failed: the target '{target.Project}' resolves 'archiveName' to '{stem}' for the runtime identifier '{rid}', which is not a plain archive file name. Fix: remove directory separators and invalid file-name characters from the 'archiveName' template or the runtime identifier.");
                 }
 
-                // One stem names one archive path for every rid and format, so reserve it
-                // across all pairs rather than per rid.
-                if (stems.TryGetValue(stem, out ManifestTarget? existing) &&
-                    !ReferenceEquals(existing, target))
+                // Each distinct (target, rid) pair owns its stem: the same pair repeated (an
+                // exactly duplicated rid declaration) keeps its owner, but a different rid -
+                // including a case-equivalent one - on the same target is a new pair and may
+                // not pass as the existing owner.
+                if (stemOwners.TryGetValue(stem, out (ManifestTarget Target, string Rid) existing) &&
+                    (!ReferenceEquals(existing.Target, target) ||
+                     !string.Equals(existing.Rid, rid, StringComparison.Ordinal)))
                 {
                     throw new ManifestException(
-                        $"Manifest validation failed: the targets '{existing.Project}' and '{target.Project}' resolve 'archiveName' to the same archive stem '{stem}', so their archives would overwrite each other. Fix: give each executables target a distinct 'archiveName', for example by including '{ArchiveNameTemplate.ProjectToken}'.");
+                        $"Manifest validation failed: the targets '{existing.Target.Project}' and '{target.Project}' resolve 'archiveName' to the same archive stem '{stem}' (for runtime identifiers '{existing.Rid}' and '{rid}'), so their archives would overwrite each other. Fix: give each executables target a distinct 'archiveName', for example by including '{ArchiveNameTemplate.ProjectToken}'.");
                 }
 
-                stems[stem] = target;
+                stemOwners[stem] = (target, rid);
             }
         }
     }
