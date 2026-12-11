@@ -598,6 +598,359 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task Archive_name_parses_to_the_declared_template()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{rid}-{project}-release" } ] }""");
+
+        await Assert.That(manifest.Targets[0].ArchiveName).IsEqualTo("{rid}-{project}-release");
+    }
+
+    [Test]
+    public async Task An_absent_archive_name_parses_to_null()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"] } ] }""");
+
+        // Null tells the build stage to resolve the default '{project}-{rid}' template.
+        await Assert.That(manifest.Targets[0].ArchiveName).IsNull();
+    }
+
+    [Test]
+    public async Task An_unknown_archive_name_token_fails_validation_naming_the_key_and_token()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{project}-{target}" } ] }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("{target}");
+        await Assert.That(exception.Message).Contains("{project}, {rid}");
+    }
+
+    [Test]
+    public async Task An_archive_name_without_rid_fails_validation_for_a_multi_rid_target()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{project}-release" } ], "build": { "runtimeIdentifiers": ["win-x64", "linux-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // The error names the target, the key, and the fix. Two rids would collide on one path.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("{rid}");
+        await Assert.That(exception.Message).Contains("collide");
+        await Assert.That(exception.Message).Contains("Fix:");
+    }
+
+    [Test]
+    public async Task An_archive_name_without_rid_validates_for_a_single_rid_target()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{project}-release" } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        _loader.Validate(manifest, ManifestFileAtTemp());
+    }
+
+    [Test]
+    public async Task A_separator_in_an_archive_name_template_fails_validation_naming_the_key_and_fix()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "../{project}-{rid}" } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // A separator would let the resolved stem escape the release folder.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("../{project}-{rid}");
+        await Assert.That(exception.Message).Contains("plain archive file name");
+        await Assert.That(exception.Message).Contains("Fix:");
+    }
+
+    [Test]
+    public async Task An_empty_archive_name_template_fails_validation()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "" } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("plain archive file name");
+    }
+
+    [Test]
+    public async Task A_separator_in_a_rid_fails_the_resolved_archive_stem()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "archiveName": "{project}-{rid}" } ], "build": { "runtimeIdentifiers": ["../evil"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // The template is clean; substitution itself smuggles the separator into the stem.
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("'../evil'");
+        await Assert.That(exception.Message).Contains("App-../evil");
+        await Assert.That(exception.Message).Contains("plain archive file name");
+    }
+
+    [Test]
+    public async Task Two_executables_targets_resolving_to_the_same_stem_fail_validation_naming_both()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveName": "release-{rid}" }, { "project": "src/Beta/Beta.csproj", "kinds": ["executables"], "archiveName": "release-{rid}" } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // The later target would overwrite - and its stale sweep would delete - the earlier
+        // target's archive under the shared stem.
+        await Assert.That(exception.Message).Contains("src/Alpha/Alpha.csproj");
+        await Assert.That(exception.Message).Contains("src/Beta/Beta.csproj");
+        await Assert.That(exception.Message).Contains("release-win-x64");
+        await Assert.That(exception.Message).Contains("archiveName");
+        await Assert.That(exception.Message).Contains("Fix:");
+    }
+
+    [Test]
+    public async Task Distinct_archive_stems_across_targets_validate()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"], "archiveName": "release-{rid}" }, { "project": "src/Beta/Beta.csproj", "kinds": ["executables"] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        _loader.Validate(manifest, ManifestFileAtTemp());
+    }
+
+    [Test]
+    public async Task A_project_split_across_kinds_keeps_its_shared_default_stem()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"] }, { "project": "src/App/App.csproj", "kinds": ["lib-package"] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }""");
+
+        // Only the executables target writes archives, so the shared default stem is no
+        // collision between two archive writers.
+        _loader.Validate(manifest, ManifestFileAtTemp());
+    }
+
+    [Test]
+    public async Task The_resolver_substitutes_known_tokens_without_an_extension()
+    {
+        await Assert.That(
+                ArchiveNameTemplate.Resolve(ArchiveNameTemplate.Default, "Alpha", "win-x64"))
+            .IsEqualTo("Alpha-win-x64");
+        await Assert.That(
+                ArchiveNameTemplate.Resolve("{rid}-{project}-release", "Alpha", "linux-x64"))
+            .IsEqualTo("linux-x64-Alpha-release");
+    }
+
+    [Test]
+    public async Task Extra_files_parse_with_a_source_and_an_optional_destination()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "LICENSE.txt" }, { "source": "config/app.json" } ] } ] }""");
+
+        await Assert.That(manifest.Targets[0].ExtraFiles.Length).IsEqualTo(2);
+        await Assert.That(manifest.Targets[0].ExtraFiles[0].Source).IsEqualTo("docs/LICENSE.txt");
+        await Assert.That(manifest.Targets[0].ExtraFiles[0].Destination).IsEqualTo("LICENSE.txt");
+        await Assert.That(manifest.Targets[0].ExtraFiles[1].Destination).IsNull();
+    }
+
+    [Test]
+    public async Task An_absent_extra_files_key_yields_an_empty_list()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"] } ] }""");
+
+        await Assert.That(manifest.Targets[0].ExtraFiles.Length).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task An_empty_extra_file_source_fails_parse_naming_the_target_and_key()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "  " } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("'source'");
+    }
+
+    [Test]
+    public async Task A_parent_segment_extra_file_destination_fails_parse_naming_the_destination()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/notes.txt", "destination": "../secret.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("../secret.txt");
+        await Assert.That(exception.Message).Contains("'..'");
+    }
+
+    [Test]
+    public async Task A_rooted_extra_file_destination_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/notes.txt", "destination": "/etc/notes.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("/etc/notes.txt");
+        await Assert.That(exception.Message).Contains("normalized archive-relative path");
+    }
+
+    [Test]
+    public async Task A_non_normalized_extra_file_destination_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "./LICENSE.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("./LICENSE.txt");
+        await Assert.That(exception.Message).Contains("normalized archive-relative path");
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_with_an_embedded_nul_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "docs/\u0000LICENSE.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("normalized archive-relative path");
+    }
+
+    [Test]
+    public async Task A_duplicate_extra_file_destination_fails_parse_naming_the_target_key_and_destination()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "LICENSE.txt" }, { "source": "other/LICENSE.txt", "destination": "LICENSE.txt" } ] } ] }"""));
+
+        // Both the declared form and the default source file name feed the same uniqueness check.
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("LICENSE.txt");
+        await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task A_duplicate_defaulted_extra_file_destination_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt" }, { "source": "other/LICENSE.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("LICENSE.txt");
+        await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task A_null_extra_file_entry_fails_parse_naming_the_target_and_key()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ null ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
+    public async Task An_extra_file_source_with_no_file_name_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "///" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("'source'");
+        await Assert.That(exception.Message).Contains("no file name");
+    }
+
+    [Test]
+    public async Task An_extra_file_destination_through_another_destination_fails_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "destination": "docs" }, { "source": "other/LICENSE.txt", "destination": "docs/LICENSE.txt" } ] } ] }"""));
+
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("docs/LICENSE.txt");
+        await Assert.That(exception.Message).Contains("conflicts");
+    }
+
+    [Test]
+    public async Task Sibling_extra_file_destinations_parse()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "a/one.txt", "destination": "docs/one.txt" }, { "source": "b/two.txt", "destination": "docs/two.txt" } ] } ] }""");
+
+        await Assert.That(manifest.Targets[0].ExtraFiles.Length).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Case_variant_extra_file_destinations_fail_parse_for_a_windows_rid()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "one/Tool.exe", "destination": "Tool.exe" }, { "source": "two/tool.exe", "destination": "tool.exe" } ] } ], "build": { "runtimeIdentifiers": ["win-x64"] } }"""));
+
+        await Assert.That(exception.Message).Contains("'extraFiles'");
+        await Assert.That(exception.Message).Contains("tool.exe");
+        await Assert.That(exception.Message).Contains("more than once");
+    }
+
+    [Test]
+    public async Task Case_variant_extra_file_destinations_parse_for_a_unix_rid()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "one/Tool.exe", "destination": "Tool.exe" }, { "source": "two/tool.exe", "destination": "tool.exe" } ] } ], "build": { "runtimeIdentifiers": ["linux-x64"] } }""");
+
+        await Assert.That(manifest.Targets[0].ExtraFiles.Length).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Two_targets_resolving_to_the_same_stem_for_different_rids_fail_validation()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/Alpha/Alpha.csproj", "kinds": ["executables"] }, { "project": "src/Alpha-win/Alpha-win.csproj", "kinds": ["executables"] } ], "build": { "runtimeIdentifiers": ["win-x64", "x64"] } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        // Alpha at win-x64 and Alpha-win at x64 both resolve to Alpha-win-x64, one archive path.
+        await Assert.That(exception.Message).Contains("src/Alpha/Alpha.csproj");
+        await Assert.That(exception.Message).Contains("src/Alpha-win/Alpha-win.csproj");
+        await Assert.That(exception.Message).Contains("Alpha-win-x64");
+    }
+
+    [Test]
+    public async Task An_unknown_member_in_an_extra_file_entry_fails_strict_parse()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse(
+                """{ "targets": [ { "project": "src/App/App.csproj", "kinds": ["executables"], "extraFiles": [ { "source": "docs/LICENSE.txt", "extra": true } ] } ] }"""));
+
+        // The new field joins the strict parse path without opening it for typos.
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("extra");
+    }
+
+    [Test]
     public async Task Executable_kind_disagreeing_with_the_evaluated_output_type_fails_validation()
     {
         StubProjectInfoProvider provider = new("Library");

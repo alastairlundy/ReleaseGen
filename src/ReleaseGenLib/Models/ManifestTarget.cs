@@ -34,4 +34,25 @@ public sealed class ManifestTarget
     [JsonPropertyName("archiveFormats")]
     [JsonConverter(typeof(ArchiveFormatsConverter))]
     public ArchiveFormatsSpec ArchiveFormats { get; set; } = new();
+
+    /// <summary>
+    /// The token template for this target's archive name stems (no extension): <c>{project}</c>
+    /// is the project file name without its extension and <c>{rid}</c> is the runtime identifier.
+    /// The extension always comes from the resolved archive format. Absent (null) means the
+    /// default <c>{project}-{rid}</c>. One template applies to every (rid, format) pair of the
+    /// target; a template omitting <c>{rid}</c> fails validation when the Manifest declares more
+    /// than one rid, because those rids would collide on one archive path.
+    /// </summary>
+    [JsonPropertyName("archiveName")]
+    public string? ArchiveName { get; set; }
+
+    /// <summary>
+    /// Files added to this target's executables-kind archives. Each source path resolves from
+    /// the manifest's directory, and each destination is an archive-root-relative path that
+    /// defaults to the source file name. Package-kind targets skip packing and source-existence
+    /// checks for these entries, but each entry still passes parse-time validation, including
+    /// the check that source is not empty.
+    /// </summary>
+    [JsonPropertyName("extraFiles")]
+    public ExtraFile[] ExtraFiles { get; set; } = [];
 }
