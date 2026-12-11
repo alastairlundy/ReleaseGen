@@ -34,7 +34,7 @@ multiple artifact kinds.
 | `kinds` | string[] | Yes | The artifact kinds this target declares. Only declared kinds are produced. |
 | `archiveFormats` | string, string[], or object | No (default resolves per rid OS family) | The archive formats for this target's executables-kind outputs: `zip`, `tar.gz`, `tar.xz`, or `none`. Accepts a single string, a list, or an object keyed by rid; each declared format produces one archive per (target, rid), and a format may appear at most once per target or rid. A duplicate format fails validation, and a duplicate rid key fails parse. Archiving is opt-out, not opt-in. Package kinds are never archived. |
 | `archiveName` | string | No (default `{project}-{rid}`) | The archive stem template for this target's executables-kind outputs. Known tokens: `{project}` and `{rid}`. The extension comes from the resolved `archiveFormats` value, never from the template. One template applies to every (rid, format) pair of the target. |
-| `extraFiles` | object[] | No (default `[]`) | Files added to this target's executables-kind archives. Each object has `source`, a path relative to the Manifest's directory, and an optional `destination`, an archive-root-relative path defaulting to the source file name. Package-kind targets skip packing and source-existence checks for these entries, but every entry still passes parse-time validation, including rejection of an empty `source`. |
+| `extraFiles` | object[] | No (default `[]`) | Files added to this target's executables-kind archives. Each object has `source`, a path resolved from the Manifest's directory when relative and used as-is when absolute, and an optional `destination`, an archive-root-relative path defaulting to the source file name. Package-kind targets skip packing and source-existence checks for these entries, but every entry still passes parse-time validation, including rejection of an empty `source`. |
 
 `archiveFormats` accepts three JSON spellings:
 
@@ -63,7 +63,7 @@ A rid declared in `build.runtimeIdentifiers` but absent from a rid map falls bac
 
 ### `extraFiles`
 
-`extraFiles` adds files to every archive of an executables-kind target. Each entry declares `source`, a path relative to the Manifest's directory, and may declare `destination`, an archive-root-relative path that defaults to the source file name:
+`extraFiles` adds files to every archive of an executables-kind target. Each entry declares `source`, a path resolved from the Manifest's directory when relative and used as-is when absolute, and may declare `destination`, an archive-root-relative path that defaults to the source file name:
 
 ```json
 "extraFiles": [

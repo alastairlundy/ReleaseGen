@@ -151,22 +151,32 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 DirectoryInfo outputDirectory =
                     new(Path.Combine(request.OutputRoot.FullName, rid, projectName));
 
-                // The build stage resolves the stem from the target's template (or the default)
-                // once here for this (target, rid). Every format of the pair and stale cleanup
-                // use that stem, so renamed and default names both clean up correctly. The format
-                // supplies the extension. The template never does. The resolved stem must stay a
-                // plain file name - token substitution can smuggle a separator in through the
-                // rid - or combining it with the output root would escape the release tree.
-                string resolvedStem = ArchiveNameTemplate.Resolve(
-                    target.ArchiveName ?? ArchiveNameTemplate.Default, projectName, rid);
+                bool declaresExecutables =
+                    target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase);
 
-                if (!ArchiveNameTemplate.IsPlainFileName(resolvedStem))
+                // Only an executables-kind target ever resolves an archive stem: every format
+                // of the pair and stale cleanup use that stem, so renamed and default names
+                // both clean up correctly. The format supplies the extension. The template
+                // never does. The resolved stem must stay a plain file name - token
+                // substitution can smuggle a separator in through the rid - or combining it
+                // with the output root would escape the release tree. A package-only target
+                // writes no archive and sweeps none, so it neither resolves nor validates a
+                // stem it would never use.
+                string archiveStem = string.Empty;
+
+                if (declaresExecutables)
                 {
-                    throw new BuildStageException(
-                        $"build: target '{target.Project}' with runtime identifier '{rid}' resolves 'archiveName' to '{resolvedStem}', which is not a plain archive file name. Fix: remove directory separators and invalid file-name characters from the 'archiveName' template or the runtime identifier.");
-                }
+                    string resolvedStem = ArchiveNameTemplate.Resolve(
+                        target.ArchiveName ?? ArchiveNameTemplate.Default, projectName, rid);
 
-                string archiveStem = Path.Combine(request.OutputRoot.FullName, resolvedStem);
+                    if (!ArchiveNameTemplate.IsPlainFileName(resolvedStem))
+                    {
+                        throw new BuildStageException(
+                            $"build: target '{target.Project}' with runtime identifier '{rid}' resolves 'archiveName' to '{resolvedStem}', which is not a plain archive file name. Fix: remove directory separators and invalid file-name characters from the 'archiveName' template or the runtime identifier.");
+                    }
+
+                    archiveStem = Path.Combine(request.OutputRoot.FullName, resolvedStem);
+                }
 
                 // Deterministic local output: a previous run's stale folder or archive must not
                 // leak into this run's binaries (the release/ tree is ours to manage).
@@ -362,7 +372,7 @@ public sealed class BuildStageRunner : IBuildStageRunner
                 destinations.Add(entryName);
             }
 
-            foreach ((string directoryPath, string entryName) in EmptyDirectoryEntries(outputDirectory))
+            foreach ((string directoryPath, string entryName) in EmptyDirectoryEntries(outputDirectory, entries))
             {
                 entries.Add((directoryPath, entryName));
                 emptyDirectories.Add(entryName.TrimEnd('/'));
@@ -393,8 +403,14 @@ public sealed class BuildStageRunner : IBuildStageRunner
 
             RejectEmptyDirectoryConflict(subject, destination, emptyDirectories, comparison);
 
+            // Resolve an extra-file symbolic link to its final target so every format archives
+            // the target's contents as a regular file: the zip writer opens through the link,
+            // while the tar writer would otherwise store the link itself. Publish-output
+            // entries keep their existing link handling; only extras resolve here.
+            string resolvedSourcePath = File.ResolveLinkTarget(sourcePath, returnFinalTarget: true)?.FullName ?? sourcePath;
+
             destinations.Add(destination);
-            entries.Add((sourcePath, destination));
+            entries.Add((resolvedSourcePath, destination));
         }
 
         return entries;
@@ -432,23 +448,42 @@ public sealed class BuildStageRunner : IBuildStageRunner
     /// Lists the publish-output directories that hold no files under them. A directory with
     /// no files produces no file entry, so the archive needs an entry for it or the
     /// directory is lost. Each entry name ends in a slash. Extra files never add a
-    /// directory entry, so this list covers the publish folder only.
+    /// directory entry, so this list covers the publish folder only. The directories
+    /// that do hold files are derived from the file entries already collected - every
+    /// ancestor folder of a file - so the folder is scanned once instead of rescanning
+    /// each subtree.
     /// </summary>
     /// <param name="outputDirectory">The rid publish output folder.</param>
+    /// <param name="fileEntries">The publish-output file entries already collected, with archive-root-relative names.</param>
     /// <returns>One entry per empty published directory.</returns>
-    private static List<(string SourcePath, string EntryName)> EmptyDirectoryEntries(DirectoryInfo outputDirectory)
+    private static List<(string SourcePath, string EntryName)> EmptyDirectoryEntries(
+        DirectoryInfo outputDirectory,
+        IReadOnlyList<(string SourcePath, string EntryName)> fileEntries)
     {
+        HashSet<string> directoriesWithFiles = new(StringComparer.Ordinal);
+
+        foreach ((string _, string entryName) in fileEntries)
+        {
+            string[] segments = entryName.Split('/');
+
+            for (int depth = 1; depth < segments.Length; depth++)
+            {
+                directoriesWithFiles.Add(string.Join('/', segments[..depth]));
+            }
+        }
+
         List<(string SourcePath, string EntryName)> entries = [];
 
         foreach (string directory in Directory.EnumerateDirectories(outputDirectory.FullName, "*", SearchOption.AllDirectories))
         {
-            if (Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Any())
+            string relativeName = Path.GetRelativePath(outputDirectory.FullName, directory).Replace('\\', '/');
+
+            if (directoriesWithFiles.Contains(relativeName))
             {
                 continue;
             }
 
-            string entryName = Path.GetRelativePath(outputDirectory.FullName, directory).Replace('\\', '/') + "/";
-            entries.Add((directory, entryName));
+            entries.Add((directory, relativeName + "/"));
         }
 
         return entries;
