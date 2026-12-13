@@ -34,7 +34,6 @@ ReleaseGen is an opinionated .NET CLI tool (`releasegen`) for building, packagin
 ## Workflow expectations (from CONTRIBUTING.md)
 
 - Branch from `main`; one major change or feature per branch; all tests must pass before a PR is opened.
-- Disclose AI assistance in commit messages (e.g. `AI-assisted:` or `Co-authored-by` using the bot's GitHub username) and in the PR body (what was AI-generated and which LLMs were used). Undisclosed AI-generated code may be rejected.
 
 ## Agent skills
 

@@ -63,9 +63,9 @@ behavior change.
 If you use AI tooling (Copilot, ChatGPT, Claude, etc.) to produce any part of a
 commit or pull request, **disclose it**:
 
-- In commit messages, note AI assistance (e.g. `Co-authored-by` or a short
-  `AI-assisted:` note). GitHub attributes `Co-authored-by` trailers to
-  GitHub user names, not display names. Use the AI/bot account's GitHub username
+- In commit messages, note AI assistance with a `Co-authored-by` trailer. GitHub
+  attributes `Co-authored-by` trailers to GitHub user names, not display names.
+  Use the AI/bot account's GitHub username
   (e.g. `Co-authored-by: your-bot <your-bot@users.noreply.github.com>`).
 - In the body of the pull request, disclose how much of the change was
   AI-assisted and the nature of that assistance (e.g. which parts were
