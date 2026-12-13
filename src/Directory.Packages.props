@@ -9,8 +9,10 @@
          net472 assets (net10.0 was dropped in dotnet/msbuild#14455), so a net10.0 project
          silently falls back to the .NET Framework build (NU1701). ReleaseGenLib's net10.0
          flavor therefore compiles against 18.9.6 — the newest published net10.0 build —
-         while its net11.0 flavor takes the current release (see CONTRIBUTING.md). -->
-    <PackageVersion Include="Microsoft.Build" Version="18.9.6" Condition="'$(TargetFramework)' == 'net10.0'" />
+         while its net11.0 flavor takes the current release (see CONTRIBUTING.md).
+         Pinned is a PackageUpdate marker: it keeps this TFM's entry off the updater while
+         the net11.0 entry stays eligible. NuGet ignores the attribute. -->
+    <PackageVersion Include="Microsoft.Build" Version="18.9.6" Condition="'$(TargetFramework)' == 'net10.0'" Pinned="true" />
     <PackageVersion Include="Microsoft.Build" Version="18.13.1" Condition="'$(TargetFramework)' == 'net11.0'" />
     <PackageVersion Include="Meziantou.Analyzer" Version="3.0.354" />
     <PackageVersion Include="Microsoft.Build.Locator" Version="1.11.2" />
