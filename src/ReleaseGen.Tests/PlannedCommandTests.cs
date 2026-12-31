@@ -6,7 +6,6 @@ namespace ReleaseGen.Tests;
 using CliInvoke.Core;
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The shared planned-command record and the runner's execute-versus-print decision: one plan

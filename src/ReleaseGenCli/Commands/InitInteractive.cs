@@ -3,7 +3,6 @@ using ReleaseGen.Cli.Commands.Models;
 namespace ReleaseGen.Cli.Commands;
 
 using System.Globalization;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The five-question questionnaire behind init's <c>--interactive</c> flag: build preset,

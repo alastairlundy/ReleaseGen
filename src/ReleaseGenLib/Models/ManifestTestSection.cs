@@ -1,6 +1,6 @@
-namespace ReleaseGenLib.Models;
-
 using System.Text.Json.Serialization;
+
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The test section: named test projects. When no projects are listed, the test stage

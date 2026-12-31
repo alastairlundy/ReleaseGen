@@ -1,6 +1,6 @@
-namespace ReleaseGenLib.Models;
-
 using System.Text.Json.Serialization;
+
+namespace ReleaseGenLib;
 
 /// <summary>
 /// One manifest target: names one project and the release artifacts it produces.

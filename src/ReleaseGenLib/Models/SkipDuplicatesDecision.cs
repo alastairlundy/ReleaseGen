@@ -1,4 +1,4 @@
-namespace ReleaseGenLib.Models;
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The skip-duplicates decision: whether duplicate pushes are skipped, plus an optional

@@ -2,8 +2,6 @@ using ReleaseGenLib.Exceptions;
 
 namespace ReleaseGenLib;
 
-using Models;
-
 /// <summary>
 /// Resolves the build preset in force plus the manifest build section's explicit keys into a
 /// <see cref="PublishSwitchSet"/>. Pure logic - no I/O - so the preset-to-

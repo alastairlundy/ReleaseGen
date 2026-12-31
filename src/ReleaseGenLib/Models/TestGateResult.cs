@@ -1,4 +1,4 @@
-namespace ReleaseGenLib.Models;
+namespace ReleaseGenLib;
 
 /// <summary>
 /// How the test gate classified one test-stage run: the declared test section

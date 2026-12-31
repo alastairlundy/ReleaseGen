@@ -9,7 +9,6 @@ using ReleaseGen.Cli.Helpers;
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
 using ReleaseGenLib.Exceptions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// A fired Stage bound must read as a timeout at every Stage boundary: the error names the

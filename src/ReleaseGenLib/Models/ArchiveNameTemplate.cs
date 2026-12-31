@@ -1,6 +1,6 @@
-namespace ReleaseGenLib.Models;
-
 using ReleaseGenLib.Exceptions;
+
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The single resolver for a target's archive-name token template. A template produces the

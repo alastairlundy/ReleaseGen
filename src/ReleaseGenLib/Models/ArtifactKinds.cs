@@ -1,4 +1,4 @@
-namespace ReleaseGenLib.Models;
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The release artifact kinds a manifest target can declare.

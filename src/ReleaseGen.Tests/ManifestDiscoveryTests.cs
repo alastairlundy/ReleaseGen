@@ -4,7 +4,6 @@ namespace ReleaseGen.Tests;
 
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The manifest location contract: walk-up discovery from a subdirectory like

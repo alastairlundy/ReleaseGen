@@ -1,6 +1,6 @@
-namespace ReleaseGenLib.Models;
-
 using System.Text.Json.Serialization;
+
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The packaging section: the packaging Stage's timeout, covering every target's pack

@@ -1,4 +1,4 @@
-namespace ReleaseGenLib.Models;
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The archive formats a manifest target may declare for its executables-kind outputs.

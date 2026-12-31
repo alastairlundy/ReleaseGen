@@ -1,4 +1,4 @@
-namespace ReleaseGenLib.Models;
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The expanded MSBuild properties ReleaseGen reads in one evaluation pass over a project

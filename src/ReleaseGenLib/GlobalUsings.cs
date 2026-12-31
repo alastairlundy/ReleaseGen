@@ -7,4 +7,3 @@ global using System.Threading;
 global using System.Threading.Tasks;
 global using CliInvoke.Core;
 global using ReleaseGenLib.Abstractions;
-global using ReleaseGenLib.Models;

@@ -1,6 +1,6 @@
-namespace ReleaseGenLib.Models;
-
 using System.Text.Json.Serialization;
+
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The publish section: NuGet source URLs. Empty means the nuget.org default.

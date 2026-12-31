@@ -7,7 +7,6 @@ using System.CommandLine;
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
 using ReleaseGenLib.Extensions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The composed root - the wiring the shipped CLI runs - connects the loader's warning sink

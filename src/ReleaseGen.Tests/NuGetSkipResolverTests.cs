@@ -1,7 +1,8 @@
+using ReleaseGenLib;
+
 namespace ReleaseGen.Tests;
 
 using ReleaseGen.Cli.Resolvers;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The skip-duplicates adapter truth table: the CLI-side resolver folds the manifest's

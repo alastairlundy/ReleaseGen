@@ -1,6 +1,6 @@
-namespace ReleaseGenLib.Models;
-
 using System.Text.Json.Serialization;
+
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The root manifest: exactly one per repository, driving the build, test, packaging,

@@ -1,8 +1,7 @@
-namespace ReleaseGenLib.Models;
-
-using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+
+namespace ReleaseGenLib;
 
 /// <summary>
 /// Reads a target's <c>archiveFormats</c> key as a single string (<c>"zip"</c>), a JSON array

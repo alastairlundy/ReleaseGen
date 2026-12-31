@@ -1,4 +1,4 @@
-﻿namespace ReleaseGenLib.Models;
+﻿namespace ReleaseGenLib;
 
 public class ProjectBuildConfiguration
 {

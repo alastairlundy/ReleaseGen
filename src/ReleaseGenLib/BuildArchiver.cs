@@ -8,7 +8,6 @@ using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CliInvoke.Core.Exceptions;
-using Models;
 
 /// <summary>
 /// Creates the per-(target, rid) release archives from an explicit entry list, or from the

@@ -5,7 +5,6 @@ namespace ReleaseGen.Tests;
 
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The init questionnaire behind <c>--interactive</c>: the five questions arrive in their

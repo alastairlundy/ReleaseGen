@@ -1,7 +1,5 @@
 namespace ReleaseGen.Cli.Commands;
 
-using ReleaseGenLib.Models;
-
 /// <summary>
 /// What init's repo detection found: the targets and test projects safe to seed, the declared
 /// target frameworks the interactive rid defaults read, plus one warning per uncertain

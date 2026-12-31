@@ -2,11 +2,10 @@ using CliInvoke.Core.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
 using ReleaseGen.Cli.Commands;
 using ReleaseGen.Cli.Helpers;
+using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
 
 namespace ReleaseGen.Tests;
-
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The test gate and the chained run's fail-fast ordering: a declared test

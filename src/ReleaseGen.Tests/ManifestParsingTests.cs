@@ -4,7 +4,6 @@ namespace ReleaseGen.Tests;
 
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The manifest contract: strict System.Text.Json parsing where an unknown field,

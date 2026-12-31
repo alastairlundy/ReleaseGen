@@ -1,6 +1,4 @@
-namespace ReleaseGenLib.Models;
-
-using System.Collections.Generic;
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The parsed shape of a target's <c>archiveFormats</c> key. Exactly one side is ever set.

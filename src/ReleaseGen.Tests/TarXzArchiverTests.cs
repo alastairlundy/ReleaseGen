@@ -6,7 +6,6 @@ namespace ReleaseGen.Tests;
 
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// tar.xz creation: the format's compression is the system <c>xz</c> binary rather than a

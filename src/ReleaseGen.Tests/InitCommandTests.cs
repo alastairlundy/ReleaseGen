@@ -4,7 +4,6 @@ namespace ReleaseGen.Tests;
 
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The init stage: the skeleton it writes is minimal, valid, and parses under the

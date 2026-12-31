@@ -1,7 +1,6 @@
 namespace ReleaseGen.Cli.Commands;
 
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The repo detection behind init's default path: it enumerates the .NET projects under one

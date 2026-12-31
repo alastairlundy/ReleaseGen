@@ -6,7 +6,6 @@ using ReleaseGenLib.Exceptions;
 namespace ReleaseGen.Tests;
 
 using ReleaseGenLib;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The build preset and flag mapping: each of the four shipped presets plus

@@ -1,6 +1,6 @@
-namespace ReleaseGen.Tests;
+using ReleaseGenLib;
 
-using ReleaseGenLib.Models;
+namespace ReleaseGen.Tests;
 
 /// <summary>
 /// The skip-duplicates merge truth table: the Lib-owned value object that folds the

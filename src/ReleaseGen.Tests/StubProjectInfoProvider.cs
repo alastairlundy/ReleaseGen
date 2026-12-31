@@ -1,7 +1,8 @@
+using ReleaseGenLib;
+
 namespace ReleaseGen.Tests;
 
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// A fixed project evaluation standing in for the Microsoft.Build path, so the manifest

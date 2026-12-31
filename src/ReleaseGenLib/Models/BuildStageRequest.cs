@@ -1,4 +1,4 @@
-namespace ReleaseGenLib.Models;
+namespace ReleaseGenLib;
 
 /// <summary>
 /// The resolved inputs for one build-stage invocation: the loaded manifest, the

@@ -9,7 +9,6 @@ using System.IO.Compression;
 using CliInvoke.Core.Exceptions;
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// Archive creation: zip is the executable-kind default, tar.gz and none are declared

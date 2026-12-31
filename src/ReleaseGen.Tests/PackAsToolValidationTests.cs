@@ -3,7 +3,6 @@ using ReleaseGenLib.Exceptions;
 namespace ReleaseGen.Tests;
 
 using ReleaseGenLib;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The tool-package kind cross-check against the real Microsoft.Build evaluation path: the

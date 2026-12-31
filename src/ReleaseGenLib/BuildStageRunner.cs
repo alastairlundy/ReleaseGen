@@ -6,7 +6,6 @@ using System.Linq;
 using CliInvoke.Core;
 using CliInvoke.Core.Exceptions;
 using Abstractions;
-using Models;
 
 /// <summary>
 /// The build stage runner: runs <c>dotnet publish -c Release -r &lt;rid&gt;</c> once per

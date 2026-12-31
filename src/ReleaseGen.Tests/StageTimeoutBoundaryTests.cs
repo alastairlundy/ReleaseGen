@@ -9,7 +9,6 @@ using CliInvoke.Core.Exceptions;
 using ReleaseGenLib;
 using ReleaseGenLib.Abstractions;
 using ReleaseGenLib.Exceptions;
-using ReleaseGenLib.Models;
 
 /// <summary>
 /// The Stage boundary contract with deterministic timing: a recording invoker throws the

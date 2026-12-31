@@ -1,4 +1,4 @@
-﻿namespace ReleaseGenLib.Models;
+﻿namespace ReleaseGenLib;
 
 /// <summary>
 /// The fully resolved dotnet publish switch set for one (target, rid) publish.
