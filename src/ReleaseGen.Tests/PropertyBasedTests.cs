@@ -64,6 +64,30 @@ public class PropertyBasedTests
     }
 
     [Test]
+    public async Task Manifest_parse_and_validate_surface_only_manifest_exceptions_for_manifest_shaped_json()
+    {
+        ManifestLoader loader = new(new StubProjectInfoProvider());
+        FileInfo manifestFile = new(Path.Combine(Path.GetTempPath(), ManifestLoader.ManifestFileName));
+        Arbitrary<string> jsonText = ArbitraryManifestJson();
+
+        await Assert.That(() =>
+            Prop.ForAll(jsonText, json =>
+            {
+                try
+                {
+                    Manifest manifest = loader.Parse(json);
+                    loader.Validate(manifest, manifestFile);
+                }
+                catch (ManifestException)
+                {
+                    // Rejecting malformed input with the house exception type is expected.
+                }
+
+                return true;
+            }).Check(PropertyConfig)).ThrowsNothing();
+    }
+
+    [Test]
     public async Task Archive_format_defaults_match_the_rid_os_family()
     {
         Arbitrary<string> rids = ArbitraryRids();
@@ -356,6 +380,404 @@ public class PropertyBasedTests
             });
 
         return Arb.From(Gen.OneOf(flat, perRid));
+    }
+
+    private static Arbitrary<string> ArbitraryManifestJson()
+    {
+        Gen<JsonObject> manifests = Gen.OneOf(
+            Gen.Constant(0).Select(static _ => ManifestScaffold()),
+            VaryProject(),
+            VaryKinds(),
+            VaryArchiveName(),
+            VaryArchiveFormats(),
+            VaryRuntimeIdentifiers(),
+            VaryTargets(),
+            VaryExtraFiles(),
+            VarySections(),
+            VaryTimeouts());
+
+        return Arb.From(manifests.Select(static manifest => manifest.ToJsonString()));
+    }
+
+    private static JsonObject ManifestScaffold() =>
+        new()
+        {
+            ["targets"] = new JsonArray(
+                new JsonObject
+                {
+                    ["project"] = "src/App/App.csproj",
+                    ["kinds"] = new JsonArray(JsonValue.Create(ArtifactKinds.Executables)),
+                    ["archiveFormats"] = new JsonArray(JsonValue.Create(ArchiveFormats.Zip)),
+                    ["archiveName"] = $"{ArchiveNameTemplate.ProjectToken}-{ArchiveNameTemplate.RidToken}",
+                    ["extraFiles"] = new JsonArray(),
+                }),
+            ["build"] = new JsonObject
+            {
+                ["runtimeIdentifiers"] = new JsonArray(
+                    JsonValue.Create("linux-x64"),
+                    JsonValue.Create("win-x64")),
+            },
+        };
+
+    private static JsonObject FirstTarget(JsonObject manifest) =>
+        manifest["targets"]!.AsArray()[0]!.AsObject();
+
+    private static JsonObject CreateTarget(string project, params string[] kinds)
+    {
+        JsonArray kindNodes = [];
+        foreach (string kind in kinds)
+        {
+            kindNodes.Add(JsonValue.Create(kind));
+        }
+
+        return new JsonObject
+        {
+            ["project"] = project,
+            ["kinds"] = kindNodes,
+        };
+    }
+
+    private static JsonArray JsonStringArray(params string[] values)
+    {
+        JsonArray array = [];
+        foreach (string value in values)
+        {
+            array.Add(JsonValue.Create(value));
+        }
+
+        return array;
+    }
+
+    private static JsonArray JsonNullableStringArray(IEnumerable<string?> values)
+    {
+        JsonArray array = [];
+        foreach (string? value in values)
+        {
+            array.Add(value is null ? null : JsonValue.Create(value));
+        }
+
+        return array;
+    }
+
+    private static Gen<JsonObject> VaryProject()
+    {
+        Gen<string> projects = Gen.Elements(
+            "App.csproj",
+            "src/App/App.csproj",
+            "src/Lib/Lib.csproj",
+            "src/Missing",
+            "");
+
+        return projects.Select(static project =>
+        {
+            JsonObject manifest = ManifestScaffold();
+            FirstTarget(manifest)["project"] = project;
+            return manifest;
+        });
+    }
+
+    private static Gen<JsonObject> VaryKinds()
+    {
+        Gen<string> kind = Gen.Elements(
+            ArtifactKinds.Executables,
+            ArtifactKinds.LibPackage,
+            ArtifactKinds.ToolPackage,
+            "unknown",
+            "Executables",
+            "");
+
+        Gen<string[]?> generated = Gen.Choose(0, 4)
+            .SelectMany(length => Gen.ArrayOf(kind, length))
+            .Select(static kinds => (string[]?)kinds);
+
+        Gen<string[]?> fixedKinds = Gen.Elements<string[]?>(
+            null,
+            [],
+            [ArtifactKinds.Executables],
+            [ArtifactKinds.LibPackage],
+            [ArtifactKinds.ToolPackage],
+            [ArtifactKinds.Executables, ArtifactKinds.ToolPackage],
+            [ArtifactKinds.Executables, ArtifactKinds.LibPackage],
+            ["unknown"]);
+
+        return Gen.OneOf(generated, fixedKinds).Select(static kinds =>
+        {
+            JsonObject manifest = ManifestScaffold();
+            FirstTarget(manifest)["kinds"] = kinds is null ? null : JsonStringArray(kinds);
+            return manifest;
+        });
+    }
+
+    private static Gen<JsonObject> VaryArchiveName()
+    {
+        Gen<string?> names = Gen.OneOf(
+            Gen.Constant<string?>(null),
+            Gen.Elements<string?>(
+                ArchiveNameTemplate.Default,
+                ArchiveNameTemplate.RidToken,
+                ArchiveNameTemplate.ProjectToken,
+                "release-{project}-{rid}",
+                "{unknown}-{rid}",
+                "nested/{project}-{rid}",
+                "",
+                ".",
+                "..",
+                "bad*name-{rid}"));
+
+        return names.Select(static name =>
+        {
+            JsonObject manifest = ManifestScaffold();
+            FirstTarget(manifest)["archiveName"] = name;
+            return manifest;
+        });
+    }
+
+    private static Gen<JsonObject> VaryArchiveFormats()
+    {
+        Gen<string> format = Gen.Elements(
+            ArchiveFormats.Zip,
+            ArchiveFormats.TarGz,
+            ArchiveFormats.TarXz,
+            ArchiveFormats.None,
+            "rar",
+            "",
+            "ZIP");
+
+        Gen<JsonNode?> flatString = format
+            .Select(static value => (JsonNode?)JsonValue.Create(value));
+
+        Gen<JsonNode?> flatList = Gen.Choose(0, 4)
+            .SelectMany(length => Gen.ArrayOf(format, length))
+            .Select(static formats => (JsonNode?)JsonStringArray(formats));
+
+        Gen<string> mapRid = Gen.Elements(
+            "linux-x64",
+            "win-x64",
+            "WIN-X64",
+            "any-x64",
+            "osx-arm64",
+            "unknown-rid",
+            "");
+
+        Gen<(string Rid, string[] Formats)> mapEntry = mapRid.SelectMany(
+            rid => Gen.ArrayOf(format).Select(formats => (rid, formats)));
+
+        Gen<JsonNode?> perRid = Gen.ArrayOf(mapEntry).Select(static entries =>
+        {
+            JsonObject map = new();
+            foreach ((string rid, string[] formats) in entries)
+            {
+                map[rid] = JsonStringArray(formats);
+            }
+
+            return (JsonNode?)map;
+        });
+
+        JsonNode?[] fixedValues =
+        [
+            null,
+            JsonValue.Create(ArchiveFormats.TarXz),
+            JsonStringArray(),
+            JsonStringArray(ArchiveFormats.Zip, ArchiveFormats.Zip),
+            JsonStringArray(ArchiveFormats.TarGz, ArchiveFormats.TarXz),
+            JsonStringArray("rar"),
+            new JsonObject { ["win-x64"] = JsonValue.Create(ArchiveFormats.TarXz) },
+            new JsonObject { ["linux-x64"] = new JsonArray() },
+            new JsonObject { ["unknown-rid"] = JsonValue.Create(ArchiveFormats.Zip) },
+        ];
+
+        Gen<JsonNode?> fixedShapes = Gen.Elements(fixedValues)
+            .Select(static value => value?.DeepClone());
+
+        Gen<JsonNode?> archiveFormats = Gen.OneOf(flatString, flatList, perRid, fixedShapes);
+
+        return archiveFormats.Select(static formats =>
+        {
+            JsonObject manifest = ManifestScaffold();
+            FirstTarget(manifest)["archiveFormats"] = formats;
+            return manifest;
+        });
+    }
+
+    private static Gen<JsonObject> VaryRuntimeIdentifiers()
+    {
+        Gen<string?> rid = Gen.Elements<string?>(
+            "",
+            "win",
+            "WIN",
+            "win-x64",
+            "WIN-X64",
+            "any-x64",
+            "any-",
+            "linux-x64",
+            "linux/x64",
+            "../linux",
+            "osx-arm64",
+            "bad\u0001rid",
+            null);
+
+        Gen<string?[]?> generated = Gen.Choose(0, 4)
+            .SelectMany(length => Gen.ArrayOf(rid, length))
+            .Select(static rids => (string?[]?)rids);
+
+        Gen<string?[]?> fixedLists = Gen.Elements<string?[]?>(
+            null,
+            [],
+            ["win-x64"],
+            ["win-x64", "WIN-X64"],
+            ["linux-x64", "LINUX-X64"],
+            ["linux/x64"],
+            ["../linux"],
+            [null]);
+
+        return Gen.OneOf(generated, fixedLists).Select(static identifiers =>
+        {
+            JsonObject manifest = ManifestScaffold();
+            JsonObject build = manifest["build"]!.AsObject();
+            build["runtimeIdentifiers"] = identifiers is null
+                ? null
+                : JsonNullableStringArray(identifiers);
+            return manifest;
+        });
+    }
+
+    private static Gen<JsonObject> VaryTargets()
+    {
+        return Gen.Choose(0, 5).Select(static variant =>
+        {
+            JsonObject manifest = ManifestScaffold();
+            JsonArray targets = manifest["targets"]!.AsArray();
+
+            switch (variant)
+            {
+                case 0:
+                    targets.Add(CreateTarget("src/App/App.csproj", ArtifactKinds.Executables));
+                    break;
+                case 1:
+                    targets.Add(CreateTarget("src/App/App.csproj", ArtifactKinds.LibPackage));
+                    break;
+                case 2:
+                    targets.Add(CreateTarget("src/Tool/Tool.csproj", ArtifactKinds.ToolPackage));
+                    break;
+                case 3:
+                    targets.Add(CreateTarget("src/Other/Other.csproj", ArtifactKinds.Executables));
+                    break;
+                case 4:
+                    targets.Clear();
+                    break;
+                default:
+                    targets.Add(null);
+                    break;
+            }
+
+            return manifest;
+        });
+    }
+
+    private static Gen<JsonObject> VaryExtraFiles()
+    {
+        JsonNode?[] fixedValues =
+        [
+            null,
+            new JsonArray(),
+            CreateExtraFiles(("docs/LICENSE.txt", null)),
+            CreateExtraFiles(("docs/LICENSE.txt", "LICENSE.txt")),
+            CreateExtraFiles(("", null)),
+            CreateExtraFiles(("///", null)),
+            CreateExtraFiles(("a.txt", "../a.txt")),
+            CreateExtraFiles(("a.txt", null), ("a.txt", null)),
+            CreateExtraFiles(("A.txt", null), ("a.txt", null)),
+            CreateExtraFiles(("a.txt", null), ("a.txt/b.txt", null)),
+            new JsonArray((JsonNode?)null),
+        ];
+
+        return Gen.Elements(fixedValues).Select(static value =>
+        {
+            JsonObject manifest = ManifestScaffold();
+            FirstTarget(manifest)["extraFiles"] = value?.DeepClone();
+            return manifest;
+        });
+    }
+
+    private static JsonArray CreateExtraFiles(params (string Source, string? Destination)[] entries)
+    {
+        JsonArray files = [];
+        foreach ((string source, string? destination) in entries)
+        {
+            JsonObject entry = new()
+            {
+                ["source"] = JsonValue.Create(source),
+            };
+
+            if (destination is not null)
+            {
+                entry["destination"] = JsonValue.Create(destination);
+            }
+
+            files.Add(entry);
+        }
+
+        return files;
+    }
+
+    private static Gen<JsonObject> VarySections()
+    {
+        return Gen.Elements("build", "targets", "publish", "packaging", "test")
+            .Select(static section =>
+            {
+                JsonObject manifest = ManifestScaffold();
+                manifest[section] = null;
+                return manifest;
+            });
+    }
+
+    private static Gen<JsonObject> VaryTimeouts()
+    {
+        Gen<int?> timeout = Gen.Elements<int?>(
+            null, -1, 0, 1, 59, 60, 3599, 3600, 43200, 43201);
+
+        return Gen.Choose(0, 4)
+            .SelectMany(section => timeout.Select(value => (Section: section, Timeout: value)))
+            .Select(static pair =>
+            {
+                JsonObject manifest = ManifestScaffold();
+                JsonObject build = manifest["build"]!.AsObject();
+                JsonNode? value = pair.Timeout is int seconds
+                    ? JsonValue.Create(seconds)
+                    : null;
+
+                switch (pair.Section)
+                {
+                    case 0:
+                        build["timeout"] = value;
+                        break;
+                    case 1:
+                        build["archiveTimeout"] = value;
+                        break;
+                    case 2:
+                        manifest["test"] = new JsonObject
+                        {
+                            ["projects"] = new JsonArray(),
+                            ["timeout"] = value,
+                        };
+                        break;
+                    case 3:
+                        manifest["publish"] = new JsonObject
+                        {
+                            ["sources"] = new JsonArray(),
+                            ["timeout"] = value,
+                        };
+                        break;
+                    default:
+                        manifest["packaging"] = new JsonObject
+                        {
+                            ["timeout"] = value,
+                        };
+                        break;
+                }
+
+                return manifest;
+            });
     }
 
     private static Arbitrary<string> ArbitraryJsonText()
