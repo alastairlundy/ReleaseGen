@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="ReleaseGenCli/ReleaseGenCli.csproj" />
   <Folder Name="/Libraries/">
+    <Project Path="ReleaseGenLib.MsBuild.Locator/ReleaseGenLib.MsBuild.Locator.csproj" />
     <Project Path="ReleaseGenLib/ReleaseGenLib.csproj" />
   </Folder>
   <Project Path="ReleaseGen.Tests/ReleaseGen.Tests.csproj" />
