@@ -68,20 +68,16 @@ public sealed class PackageKindRunner
     /// <exception cref="ArgumentException"><paramref name="kind"/> is not a package-stage kind; the message names it.</exception>
     /// <exception cref="PackageStageException">The pack invocation exited nonzero.</exception>
     public async Task RunAsync(
-        FileInfo projectFile,
-        string kind,
+        FileInfo projectFile, string kind,
         DirectoryInfo outputRoot,
-        Action<string>? writeLine,
-        Action<string>? writeErrorLine,
+        Action<string>? writeLine, Action<string>? writeErrorLine,
         Action<string>? writeDiagnosisLine,
-        StageRunMode runMode,
-        CancellationToken cancellationToken)
+        StageRunMode runMode, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(projectFile);
         ArgumentNullException.ThrowIfNull(outputRoot);
 
-        // The declared kind alone picks the output partition; the project file is never
-        // inspected to decide what to produce.
+        // The declared kind alone picks the output partition; the project file is never inspected to decide what to produce.
         string kindFolder = kind switch
         {
             ArtifactKinds.LibPackage => "lib",
@@ -107,8 +103,7 @@ public sealed class PackageKindRunner
         // One line both printed modes show; the runner spawns the pack only in a real run.
         PlannedCommand command = new()
         {
-            CommandLine =
-                $"package: dotnet {string.Join(' ', argumentList)} (kind '{kind}' for target '{projectName}').",
+            CommandLine = $"package: dotnet {string.Join(' ', argumentList)} (kind '{kind}' for target '{projectName}').",
             TargetFilePath = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet",
             ArgumentList = argumentList,
             WorkingDirectory = projectFile.Directory?.FullName ?? Environment.CurrentDirectory,
@@ -134,11 +129,6 @@ public sealed class PackageKindRunner
             // The bound fired, not a user cancellation; fail through the nonzero-exit exception.
             throw new PackageStageException(
                 $"package: Stage timeout: the 'dotnet pack' child for target '{projectName}' with kind '{kind}' timed out at the packaging Stage's {StageTimeoutResolver.FormatBound(_exitConfiguration)} bound.");
-        }
-        catch (OperationCanceledException)
-        {
-            // A caller-requested cancellation keeps its path.
-            throw;
         }
 
         if (result is null)
