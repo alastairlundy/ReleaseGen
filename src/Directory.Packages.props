@@ -14,7 +14,7 @@
          the net11.0 entry stays eligible. NuGet ignores the attribute. -->
     <PackageVersion Include="Microsoft.Build" Version="18.9.6" Condition="'$(TargetFramework)' == 'net10.0'" Pinned="true" />
     <PackageVersion Include="Microsoft.Build" Version="18.13.1" Condition="'$(TargetFramework)' == 'net11.0'" />
-    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.354" />
+    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.363" />
     <PackageVersion Include="Microsoft.Build.Locator" Version="1.11.2" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
