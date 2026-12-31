@@ -108,6 +108,79 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task A_null_runtime_identifiers_field_fails_validation_with_a_manifest_error()
+    {
+        Manifest manifest = new()
+        {
+            Build = new ManifestBuildSection { RuntimeIdentifiers = null! },
+            Targets =
+            [
+                new ManifestTarget
+                {
+                    Project = "src/App/App.csproj",
+                    Kinds = [ArtifactKinds.Executables],
+                    ArchiveName = "{rid}",
+                },
+            ],
+        };
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("Manifest validation failed");
+        await Assert.That(exception.Message).Contains("runtimeIdentifiers");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
+    public async Task A_null_runtime_identifiers_entry_fails_validation_with_a_manifest_error()
+    {
+        Manifest manifest = new()
+        {
+            Build = new ManifestBuildSection { RuntimeIdentifiers = [null!] },
+            Targets =
+            [
+                new ManifestTarget
+                {
+                    Project = "src/App/App.csproj",
+                    Kinds = [ArtifactKinds.Executables],
+                },
+            ],
+        };
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("Manifest validation failed");
+        await Assert.That(exception.Message).Contains("runtimeIdentifiers");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
+    public async Task A_null_target_archive_formats_fails_validation_with_a_manifest_error()
+    {
+        Manifest manifest = new()
+        {
+            Targets =
+            [
+                new ManifestTarget
+                {
+                    Project = "src/App/App.csproj",
+                    Kinds = [ArtifactKinds.Executables],
+                    ArchiveFormats = null!,
+                },
+            ],
+        };
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("Manifest validation failed");
+        await Assert.That(exception.Message).Contains("archiveFormats");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
     public async Task Inline_comment_is_rejected()
     {
         ManifestException exception = Capture.Exception<ManifestException>(

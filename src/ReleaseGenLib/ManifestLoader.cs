@@ -381,16 +381,44 @@ public sealed class ManifestLoader : IManifestLoader
     /// </summary>
     /// <param name="manifest">The parsed manifest.</param>
     /// <param name="manifestFile">The manifest file, for resolving the targets' relative project paths.</param>
-    /// <exception cref="ManifestException">A target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid or two (target, rid) pairs resolve to the same archive stem, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
+    /// <exception cref="ManifestException">A required section is null, the runtime identifier list is null or contains a null entry, a target entry or kind declaration is invalid, a declared archive format is unknown or duplicated, a map key does not name a declared rid, the tar.xz declaration conflicts with a rid, an archive name template is invalid or two (target, rid) pairs resolve to the same archive stem, a declared Stage or archive timeout is out of range, or a kind cross-check fails.</exception>
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentNullException.ThrowIfNull(manifestFile);
 
+        ValidateRequiredSections(manifest);
+        ValidateStageTimeouts(manifest, manifestFile.FullName);
+
+        string baseDirectory = manifestFile.DirectoryName ?? Environment.CurrentDirectory;
+
+        foreach (ManifestTarget? target in manifest.Targets)
+        {
+            ValidateTarget(manifest, target, baseDirectory);
+        }
+
+        ValidateArchiveNameStems(manifest, baseDirectory);
+    }
+
+    /// <summary>
+    /// Checks that the build, targets, and publish sections are present and that the runtime
+    /// identifier list is an array without null entries before validation reads them.
+    /// </summary>
+    /// <param name="manifest">The parsed manifest.</param>
+    /// <exception cref="ManifestException">A required section is null, or the runtime identifier list is null or contains a null entry.</exception>
+    private static void ValidateRequiredSections(Manifest manifest)
+    {
         if (manifest.Build is null)
         {
             throw new ManifestException(
                 $"Manifest validation failed: the 'build' section in {ManifestFileName} is null; provide an object or omit the key.");
+        }
+
+        if (manifest.Build.RuntimeIdentifiers is null ||
+            manifest.Build.RuntimeIdentifiers.Any(static rid => rid is null))
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the 'build.runtimeIdentifiers' field in {ManifestFileName} is invalid; it must be an array of runtime identifier strings without null entries.");
         }
 
         if (manifest.Targets is null)
@@ -404,65 +432,74 @@ public sealed class ManifestLoader : IManifestLoader
             throw new ManifestException(
                 $"Manifest validation failed: the 'publish' section in {ManifestFileName} is null; provide an object or omit the key.");
         }
+    }
 
-        ValidateStageTimeouts(manifest, manifestFile.FullName);
-
-        string baseDirectory = manifestFile.DirectoryName ?? Environment.CurrentDirectory;
-
-        foreach (ManifestTarget? target in manifest.Targets)
+    /// <summary>
+    /// Validates one target by checking that it names a project and known artifact kinds,
+    /// that its archive formats resolve and its archive name template is valid, and that its
+    /// declared kinds agree with the project's evaluated properties.
+    /// </summary>
+    /// <param name="manifest">The parsed manifest, holding the declared runtime identifiers.</param>
+    /// <param name="target">The target to validate.</param>
+    /// <param name="baseDirectory">The manifest's directory, for resolving the target's project path.</param>
+    /// <exception cref="ManifestException">The target entry, kinds, archive settings, or project cross-check are invalid.</exception>
+    private void ValidateTarget(Manifest manifest, ManifestTarget? target, string baseDirectory)
+    {
+        if (target is null)
         {
-            if (target is null)
+            throw new ManifestException(
+                $"Manifest validation failed: the 'targets' array in {ManifestFileName} contains a null entry; provide an object with 'project' and 'kinds'.");
+        }
+
+        if (string.IsNullOrWhiteSpace(target.Project))
+            throw new ManifestException($"Manifest validation failed: a target entry in {ManifestFileName} has an empty 'project' key.");
+
+        if (target.Kinds is null)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the target '{target.Project}' declares 'kinds' as null; provide an array of artifact kinds.");
+        }
+
+        if (target.Kinds.Length == 0)
+            throw new ManifestException($"Manifest validation failed: the target '{target.Project}' declares no artifact kinds.");
+
+        foreach (string kind in target.Kinds)
+        {
+            if (!ArtifactKinds.IsKnownKind(kind))
             {
-                throw new ManifestException(
-                    $"Manifest validation failed: the 'targets' array in {ManifestFileName} contains a null entry; provide an object with 'project' and 'kinds'.");
-            }
-
-            if (string.IsNullOrWhiteSpace(target.Project))
-                throw new ManifestException($"Manifest validation failed: a target entry in {ManifestFileName} has an empty 'project' key.");
-
-            if (target.Kinds is null)
-            {
-                throw new ManifestException(
-                    $"Manifest validation failed: the target '{target.Project}' declares 'kinds' as null; provide an array of artifact kinds.");
-            }
-
-            if (target.Kinds.Length == 0)
-                throw new ManifestException($"Manifest validation failed: the target '{target.Project}' declares no artifact kinds.");
-
-            foreach (string kind in target.Kinds)
-            {
-                if (!ArtifactKinds.IsKnownKind(kind))
-                {
-                    throw new ManifestException($"Manifest validation failed: the target '{target.Project}' declares unknown artifact kind '{kind}'. Known kinds: {string.Join(", ", ArtifactKinds.All)}.");
-                }
-            }
-
-            if (target.ArchiveName is { } archiveName)
-            {
-                // One template per target is checked against the Manifest's rid count here at
-                // load time; the build stage only ever resolves an already-validated template.
-                ArchiveNameTemplate.Validate(
-                    archiveName, manifest.Build.RuntimeIdentifiers.Length, target.Project);
-            }
-
-            ValidateArchiveFormats(target, target.ArchiveFormats.Formats);
-            ValidateArchiveFormatMap(manifest, target);
-            ValidateTarXzAgainstWindowsRids(manifest, target);
-
-            bool declaresExecutables =
-                target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase);
-            bool declaresToolPackage =
-                target.Kinds.Contains(ArtifactKinds.ToolPackage, StringComparer.OrdinalIgnoreCase);
-
-            if (_projectInfoProvider is not null && (declaresExecutables || declaresToolPackage))
-            {
-                // One evaluation pass answers both kind cross-checks, so a target declaring
-                // both kinds evaluates its project once.
-                ValidateProjectEvaluation(target, baseDirectory, declaresExecutables, declaresToolPackage);
+                throw new ManifestException($"Manifest validation failed: the target '{target.Project}' declares unknown artifact kind '{kind}'. Known kinds: {string.Join(", ", ArtifactKinds.All)}.");
             }
         }
 
-        ValidateArchiveNameStems(manifest, baseDirectory);
+        if (target.ArchiveFormats is null)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the target '{target.Project}' declares 'archiveFormats' as null; provide a string, an array of strings, or an object keyed by runtime identifier.");
+        }
+
+        if (target.ArchiveName is { } archiveName)
+        {
+            // One template per target is checked against the Manifest's rid count here at
+            // load time; the build stage only ever resolves an already-validated template.
+            ArchiveNameTemplate.Validate(
+                archiveName, manifest.Build.RuntimeIdentifiers.Length, target.Project);
+        }
+
+        ValidateArchiveFormats(target, target.ArchiveFormats.Formats);
+        ValidateArchiveFormatMap(manifest, target);
+        ValidateTarXzAgainstWindowsRids(manifest, target);
+
+        bool declaresExecutables =
+            target.Kinds.Contains(ArtifactKinds.Executables, StringComparer.OrdinalIgnoreCase);
+        bool declaresToolPackage =
+            target.Kinds.Contains(ArtifactKinds.ToolPackage, StringComparer.OrdinalIgnoreCase);
+
+        if (_projectInfoProvider is not null && (declaresExecutables || declaresToolPackage))
+        {
+            // One evaluation pass answers both kind cross-checks, so a target declaring
+            // both kinds evaluates its project once.
+            ValidateProjectEvaluation(target, baseDirectory, declaresExecutables, declaresToolPackage);
+        }
     }
 
     /// <summary>

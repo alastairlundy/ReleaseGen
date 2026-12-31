@@ -14,8 +14,8 @@ using System.Text.Json.Nodes;
 /// FsCheck property-based tests for pure code, the manifest parser, the build and timeout
 /// resolvers, and the archive-format converter. Each property runs many generated inputs
 /// through the real production code and shrinks a failing case to a minimal reproducer.
-/// The manifest fuzz test also covers arbitrary JSON trees. Parsing may accept a document
-/// or throw <see cref="ManifestException"/>; any other exception fails the test.
+/// The manifest fuzz test also covers arbitrary JSON trees. Parsing and validation may
+/// succeed or throw <see cref="ManifestException"/>; any other exception fails the test.
 /// </summary>
 public class PropertyBasedTests
 {
@@ -33,15 +33,17 @@ public class PropertyBasedTests
     [
         "targets", "build", "test", "publish", "packaging",
         "project", "kinds", "archiveFormats", "archiveName", "extraFiles",
-        "preset", "runtimeIdentifiers", "timeout", "archiveTimeout",
+        "preset", "runtimeIdentifiers", "publishAot", "publishTrimmed", "readyToRun",
+        "selfContained", "singleFile", "debug", "timeout", "archiveTimeout",
         "source", "destination", "sources", "projects", "skipDuplicates",
         "unknown", "",
     ];
 
     [Test]
-    public async Task Manifest_parse_surfaces_only_manifest_exceptions_for_arbitrary_json()
+    public async Task Manifest_parse_and_validate_surface_only_manifest_exceptions_for_arbitrary_json()
     {
         ManifestLoader loader = new(new StubProjectInfoProvider());
+        FileInfo manifestFile = new(Path.Combine(Path.GetTempPath(), ManifestLoader.ManifestFileName));
         Arbitrary<string> jsonText = ArbitraryJsonText();
 
         await Assert.That(() =>
@@ -49,7 +51,8 @@ public class PropertyBasedTests
             {
                 try
                 {
-                    _ = loader.Parse(json);
+                    Manifest manifest = loader.Parse(json);
+                    loader.Validate(manifest, manifestFile);
                 }
                 catch (ManifestException)
                 {
