@@ -13,7 +13,9 @@ using System.Text.Json.Nodes;
 /// <summary>
 /// FsCheck property-based tests for pure code, the manifest parser, the build and timeout
 /// resolvers, and the archive-format converter. Each property runs many generated inputs
-/// through the real production code and shrinks a failing case to a minimal reproducer.
+/// through the real production code. Properties using FsCheck's default <c>bool</c> and
+/// <c>string</c> arbitraries shrink a failing case to a minimal reproducer; custom
+/// generators based on <c>Arb.From(gen)</c> do not shrink unless they supply a shrinker.
 /// The manifest fuzz test also covers arbitrary JSON trees. Parsing and validation may
 /// succeed or throw <see cref="ManifestException"/>; any other exception fails the test.
 /// </summary>
