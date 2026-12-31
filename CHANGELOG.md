@@ -19,6 +19,9 @@ Notable changes to ReleaseGen, newest first. Package versions come from the stat
 - Documentation now covers Stage timeouts, the `packaging` section, the archive compression timeout, the per-RID `archiveFormats` map, `archiveName`, and `extraFiles`. The tool's documentation calls the Stage `packaging`, but the command remains `releasegen package`.
 - Repository: added `TODO.md` tracking the remaining dotnet-releaser parity work (a Debug test pass, `deb` and `rpm` packages, systemd service packaging, Homebrew tap and Scoop bucket publishing, and glob patterns in `extraFiles`).
 
+### Fixed
+- **Null manifest values**: an explicit JSON `null` for `build`, `targets`, `publish`, a target entry, a target's `kinds`, `build.runtimeIdentifiers`, or a target's `archiveFormats` now fails parse or validation with a `ManifestException` instead of throwing `NullReferenceException`. The manifest parser and validator are also covered by FsCheck property-based tests over arbitrary JSON trees.
+
 ## 0.5.0 - 2026-12-01
 
 ### Added
