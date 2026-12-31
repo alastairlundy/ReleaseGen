@@ -173,6 +173,18 @@ public sealed class ManifestLoader : IManifestLoader
     /// <exception cref="ManifestException">An extra file entry is null, has an empty source, has a source with no file name, or has an invalid or conflicting destination.</exception>
     private static void ValidateExtraFiles(Manifest manifest)
     {
+        if (manifest.Build is null)
+        {
+            throw new ManifestException(
+                "Manifest parse failed: the 'build' section is null; provide an object or omit the key.");
+        }
+
+        if (manifest.Targets is null)
+        {
+            throw new ManifestException(
+                "Manifest parse failed: the 'targets' array is null; provide an array of target entries (it may be empty).");
+        }
+
         if (manifest.Build.RuntimeIdentifiers is null ||
             manifest.Build.RuntimeIdentifiers.Any(static rid => rid is null))
         {
@@ -180,8 +192,14 @@ public sealed class ManifestLoader : IManifestLoader
                 "Manifest parse failed: the 'build.runtimeIdentifiers' field is invalid; it must be an array of runtime identifier strings without null entries.");
         }
 
-        foreach (ManifestTarget target in manifest.Targets)
+        foreach (ManifestTarget? target in manifest.Targets)
         {
+            if (target is null)
+            {
+                throw new ManifestException(
+                    "Manifest parse failed: the 'targets' array contains a null entry; provide an object with 'project' and 'kinds'.");
+            }
+
             StringComparison comparison = ProducesWindowsArchive(manifest, target)
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;
@@ -367,15 +385,46 @@ public sealed class ManifestLoader : IManifestLoader
     public void Validate(Manifest manifest, FileInfo manifestFile)
     {
         ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentNullException.ThrowIfNull(manifestFile);
+
+        if (manifest.Build is null)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the 'build' section in {ManifestFileName} is null; provide an object or omit the key.");
+        }
+
+        if (manifest.Targets is null)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the 'targets' array in {ManifestFileName} is null; provide an array of target entries (it may be empty).");
+        }
+
+        if (manifest.Publish is null)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the 'publish' section in {ManifestFileName} is null; provide an object or omit the key.");
+        }
 
         ValidateStageTimeouts(manifest, manifestFile.FullName);
 
         string baseDirectory = manifestFile.DirectoryName ?? Environment.CurrentDirectory;
 
-        foreach (ManifestTarget target in manifest.Targets)
+        foreach (ManifestTarget? target in manifest.Targets)
         {
+            if (target is null)
+            {
+                throw new ManifestException(
+                    $"Manifest validation failed: the 'targets' array in {ManifestFileName} contains a null entry; provide an object with 'project' and 'kinds'.");
+            }
+
             if (string.IsNullOrWhiteSpace(target.Project))
                 throw new ManifestException($"Manifest validation failed: a target entry in {ManifestFileName} has an empty 'project' key.");
+
+            if (target.Kinds is null)
+            {
+                throw new ManifestException(
+                    $"Manifest validation failed: the target '{target.Project}' declares 'kinds' as null; provide an array of artifact kinds.");
+            }
 
             if (target.Kinds.Length == 0)
                 throw new ManifestException($"Manifest validation failed: the target '{target.Project}' declares no artifact kinds.");

@@ -47,6 +47,67 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task An_explicit_null_build_section_fails_parse_with_a_manifest_error()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse("""{ "targets": [], "build": null }"""));
+
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("'build' section");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
+    public async Task An_explicit_null_targets_array_fails_parse_with_a_manifest_error()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse("""{ "targets": null }"""));
+
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("'targets' array");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
+    public async Task A_null_target_entry_fails_parse_with_a_manifest_error()
+    {
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Parse("""{ "targets": [ null ] }"""));
+
+        await Assert.That(exception.Message).Contains("Manifest parse failed");
+        await Assert.That(exception.Message).Contains("'targets' array");
+        await Assert.That(exception.Message).Contains("null entry");
+    }
+
+    [Test]
+    public async Task An_explicit_null_publish_section_fails_validation_with_a_manifest_error()
+    {
+        Manifest manifest = _loader.Parse("""{ "targets": [], "publish": null }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("Manifest validation failed");
+        await Assert.That(exception.Message).Contains("'publish' section");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
+    public async Task An_explicit_null_target_kinds_fails_validation_with_a_manifest_error()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [ { "project": "src/App/App.csproj", "kinds": null } ] }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("Manifest validation failed");
+        await Assert.That(exception.Message).Contains("src/App/App.csproj");
+        await Assert.That(exception.Message).Contains("'kinds'");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
     public async Task Inline_comment_is_rejected()
     {
         ManifestException exception = Capture.Exception<ManifestException>(

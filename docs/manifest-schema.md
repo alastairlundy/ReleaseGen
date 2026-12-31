@@ -5,6 +5,7 @@ The Manifest is the root configuration file that drives every stage of a Release
 ## Strictness
 
 - Unknown fields fail parse with an error naming the field. A misspelled key fails loudly rather than silently dropping.
+- Required sections and target entries reject an explicit JSON `null` with a Manifest error instead of throwing `NullReferenceException`. A null target entry, `kinds` array, or `publish` section fails parse or validation.
 - No inline comments by design.
 - **No secret ever lives here.** The Manifest has no key-bearing field, and a stray one fails the strict parse. API keys travel only through the `--api-key` option or the `NUGET_API_KEY`
   environment variable.
