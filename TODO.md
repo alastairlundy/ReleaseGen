@@ -21,11 +21,13 @@ Work items adopted from the dotnet-releaser feature-parity review, plus related 
 
 ## Binary formats and archives
 
+- [ ] **Optional version token for `archiveName`.** Add an optional version token (for example `{version}`) to the `archiveName` template so archive stems can include the project version. Keep existing token behavior and the `{project}-{rid}` default unchanged when the token is omitted. Validate the token under the existing template rules and document it in the manifest schema.
 - [ ] **Extra executables from a second project.** A ReleaseGen-specific feature: pack extra executables produced by a second project into a target's release. Two blockers remain: a ReleaseGen Target archives one project's publish output as a whole, and ReleaseGen has no cross-project publish orchestration. The work needs a manifest shape for extra projects and a build stage that publishes them before archiving.
 
 ## Publishing
 
 - [ ] **Manifest publish opt-outs.** Add strict Manifest keys to opt out of publishing: the equivalent of a global NuGet publish disable and per-target or per-pack publish exclusion, while still building and packaging. Exact key shape and interaction with stage commands are design details.
+- [ ] **Configurable NuGet push request timeout.** Allow configuring the `dotnet nuget push` request timeout explicitly and pass it to the push command, separately from the publish Stage's child-process timeout. Define how it composes with `publish.timeout` and document the Manifest and CLI surface.
 
 ## Changelog
 
