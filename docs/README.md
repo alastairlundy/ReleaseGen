@@ -14,4 +14,5 @@ quickstart.
 
 ## Project records
 - [Glossary](../GLOSSARY.md), the domain vocabulary (Manifest, Stage, Chained run, Test gate, Target, Release artifact, Build preset)
+- [Feature comparison](../FEATURE_COMPARISON.md), capabilities across ReleaseGen and dotnet-releaser, adopted future work, and declined features
 - [Changelog](../CHANGELOG.md), what shipped in each release, breaking changes first

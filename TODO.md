@@ -1,22 +1,50 @@
 # TODO
 
-Work items for reaching dotnet-releaser parity on packaging formats, binary formats, and archive naming. Each item is a separate branch per CONTRIBUTING.md (one major change or feature per branch).
+Work items adopted from the dotnet-releaser feature-parity review, plus related ReleaseGen changes. Each item is a separate branch per CONTRIBUTING.md (one major change or feature per branch). Adopted features are open checkboxes; declined features are recorded below with their reasons.
 
 ## Build stage
 
-- [x] **Debug-configuration builds (resolved).** `build.debug` opts into a Debug publish pass after the Release pass, per (target, rid), with the configuration name fixed as `Debug`. Debug writes binaries only to `release/debug/<rid>/<project-name>/`; archives and packages stay Release-only, and the stage handoff is unchanged. The manifest schema, command reference, stage handoff contract, and migration mapping describe the flag. The test stage stays single-configuration (Release), with the Debug test pass tracked below.
-- [ ] **Debug test pass.** Add an opt-in Debug-configuration test pass to cover dotnet-releaser's `run_tests_for_debug` and custom `[[test.runs]]` entries. The test stage and test gate stay single-configuration (Release) until this lands; multi-config and filtered runs stay in the repo's own `dotnet test` tooling.
+- [ ] **Custom MSBuild configuration names.** Accept manifest-configured MSBuild configuration names instead of hard-coding them across the stages. Default to `Release` for the main configuration and `Debug` for the opt-in debug configuration. Wire the new fields into `ManifestJsonContext` and strict `ManifestLoader` validation. The main configuration governs build, test, packaging, and test-gate runs; the debug configuration governs the opt-in Debug passes. How custom names affect `release/` handoff and Debug output paths is part of the design.
+- [ ] **Build-only app-package skip.** Add an opt-in build-only switch that skips archive and application-package creation while still producing the release binaries. Default behavior stays unchanged.
+- [ ] **Custom artifacts folder.** Allow configuring the output artifacts folder instead of fixing it at `<cwd>/release/`, with separately invoked stages honoring the configured root. `<cwd>/release/` remains the default output root and the configurable folder is an opt-in override, so existing runs and the stage handoff contract are unchanged when no custom folder is configured. Update the stage handoff contract and docs for the configured root.
+
+## Test stage
+
+- [ ] **Debug test pass.** Add an opt-in Debug-configuration test pass covering dotnet-releaser's `run_tests_for_debug`. It defaults off; the existing Release test pass remains the default and the test gate's standard pass.
+- [ ] **Custom test runs.** Support custom test runs equivalent to dotnet-releaser's `[[test.runs]]`: per-run configuration, settings file, arguments, MSBuild properties, and environment variables. The test stage executes them and the test gate counts them. Manifest shape, validation, ordering, and fail-fast semantics are design details for implementation.
 
 ## Packaging formats
 
 - [ ] **deb and rpm packages.** Add a manifest representation for Linux distro packages: a new kind (for example `deb-package` and `rpm-package`) or a per-target key. Wire the new field into `ManifestJsonContext` and add strict validation in `ManifestLoader` that names the target, the field, and the fix, per the manifest-field rule in AGENTS.md. dotnet-releaser produces deb and rpm packages; ReleaseGen has no equivalent today.
-- [ ] **Package metadata model.** The Manifest has no section for package metadata. Add schema surface for the package name, maintainer, and description, and a home for the deb/rpm dependency lists (dotnet-releaser's `[[deb.depends]]` and `[[rpm.depends]]`). This is new schema, not a flag, so it needs the same `ManifestJsonContext` and `ManifestLoader` treatment as any new field.
-- [ ] **systemd service packaging.** dotnet-releaser's `[service.systemd]` section writes service files into deb and rpm packages. Without it, deb/rpm support only covers non-service apps. Decide whether to ship this with the deb/rpm work or as a follow-up.
-- [ ] **Homebrew tap publishing.** dotnet-releaser creates and publishes a tap (`user_or_org/homebrew-<app>`) with a formula for each tar archive. ReleaseGen would need git publishing machinery, which it does not have today; it writes to `release/` and uploads nothing.
-- [ ] **Scoop bucket publishing.** dotnet-releaser's `[scoop]` section publishes a Scoop bucket manifest. It has the same machinery gap as the Homebrew tap.
+- [ ] **Linux package metadata and dependency lists.** The Manifest has no section for package metadata. Add schema fields for the package name, maintainer, description, and the deb/rpm dependency lists (dotnet-releaser's `[[deb.depends]]` and `[[rpm.depends]]`). This is new schema, so it needs the same `ManifestJsonContext` and `ManifestLoader` treatment as any new field.
+- [ ] **systemd service packaging.** dotnet-releaser's `[service.systemd]` section writes service files into deb and rpm packages. Ship this as a follow-up branch after the deb/rpm work, including service arguments, user, user creation, and unit sections/overrides.
 
 ## Binary formats and archives
 
-- [x] **Configurable archive naming and extra-file packing (resolved).** `ManifestTarget.ArchiveName` sets the archive stem with `{project}` and `{rid}` tokens, and `ManifestTarget.ExtraFiles` adds files to a target's executables-kind archives at declared destinations. Glob patterns and a second project's binaries remain open items below.
-- [ ] **Glob patterns in `extraFiles`.** `extraFiles` takes explicit source paths. Add path patterns so one entry can pack a group of files, with parse-time rules for unsupported characters and a build-time expansion that fails when a pattern matches no file. Keep the destination and collision checks that the explicit form applies.
-- [ ] **Extra executables from a second project.** dotnet-releaser packs binaries from more than one project into one package. Two blockers shape this work: a ReleaseGen Target archives one project's publish output as a whole, and ReleaseGen has no cross-project publish orchestration. Both a manifest shape for extra projects and a build stage that publishes them before archiving are needed.
+- [ ] **Extra executables from a second project.** A ReleaseGen-specific feature: pack extra executables produced by a second project into a target's release. Two blockers remain: a ReleaseGen Target archives one project's publish output as a whole, and ReleaseGen has no cross-project publish orchestration. The work needs a manifest shape for extra projects and a build stage that publishes them before archiving.
+
+## Publishing
+
+- [ ] **Manifest publish opt-outs.** Add strict Manifest keys to opt out of publishing: the equivalent of a global NuGet publish disable and per-target or per-pack publish exclusion, while still building and packaging. Exact key shape and interaction with stage commands are design details.
+
+## Changelog
+
+- [ ] **Changelog and release-notes generation.** Add an optional, git-host-agnostic changelog/release-notes generator. Initially derive content from local git history and manual changelog files with no host API calls, and write local output only (no Git-host publishing). Design an extension point for pluggable host metadata providers to be added later.
+
+## Deferred
+
+- **Changelog host metadata providers.** Deferred to a later date: add pluggable Git-host metadata providers (GitHub, GitLab, etc.) after the host-agnostic changelog core lands. Fallback default until then: local git history and manual changelog files only.
+
+## Declined
+
+- **Coverage collection and reporting.** ReleaseGen is not a test coverage checker; coverage stays in repository `dotnet test` tooling.
+- **Coverage badge publishing to GitHub Gist.** Depends on the declined coverage feature and adds a GitHub Gist upload path outside ReleaseGen's scope.
+- **GitHub release publishing and asset upload.** ReleaseGen is not an artifact uploader and its only network destination is NuGet publishing; no GitHub releases, drafts, tags, release assets, or GitHub tokens.
+- **In-tool NuGet trusted-publishing OIDC token exchange.** ReleaseGen is not a token broker; CI obtains the short-lived key and exports `NUGET_API_KEY` before invoking ReleaseGen.
+- **Arbitrary MSBuild properties in the Manifest.** Project files remain authoritative and are evaluated expanded; the strict Manifest keeps only the preset and fixed override keys.
+- **Solution files as target inputs.** Targets stay explicit per-project entries; solutions expand to per-project targets through `init` and migration tooling.
+- **Homebrew tap publishing.** Requires Git-host publishing machinery ReleaseGen does not have; falls outside the artifact-uploader boundary.
+- **Scoop bucket publishing.** Same Git-host publishing machinery gap and artifact-uploader boundary as Homebrew.
+- **Regex archive renamers.** Archive naming stays with the `{project}` and `{rid}` token template in `archiveName`; other naming rules remain repository tooling.
+- **GitHub-event-aware `run` behavior and NuGet draft publishing.** `releasegen run` stays deterministic and event-agnostic; branch and tag dispatch belongs to CI workflow conditions.
+- **Default packaging profile expansion.** The Manifest stays explicit; `init` and documentation supply common defaults instead of an implicit profile layer.
