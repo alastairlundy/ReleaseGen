@@ -51,11 +51,11 @@ behavior change.
     versions there, not inline in `.csproj` files.
   - All three projects multi-target `net10.0;net11.0`. `LangVersion` is 14.
   - **`Microsoft.Build` is versioned per TFM in `src/Directory.Packages.props`**
-    (18.9.6 for `net10.0`, 18.12.2 for `net11.0`). From 18.10.1 that package
+    (18.9.6 for `net10.0`, the current release for `net11.0`). From 18.10.1 that package
     ships only `net11.0` and `net472` assets, because the `net10.0` build was
     dropped. A `net10.0` project therefore falls back to the .NET Framework
-    assemblies (NU1701) instead. Keep the `net10.0` condition at 18.9.6 — the
-    newest published `net10.0` build — for as long as the library targets
+    assemblies (NU1701) instead. Keep the `net10.0` condition at 18.9.6, the
+    newest published `net10.0` build, for as long as the library targets
     `net10.0`; bump the `net11.0` condition freely as new MSBuild releases ship.
 
 ## AI usage disclosure
@@ -88,8 +88,7 @@ your contribution under MPL-2.0.
 
 ## Issues
 
-Use GitHub Issues for bugs and feature requests. Triage labels follow the roles
-documented in `docs/agents/triage-labels.md`.
+Use GitHub Issues for bugs and feature requests.
 
 **Security vulnerabilities do not go in GitHub Issues.** Do not open a public
 issue or pull request for one. Report it privately to the maintainer instead.

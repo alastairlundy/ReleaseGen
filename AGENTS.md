@@ -6,12 +6,12 @@ ReleaseGen is an opinionated .NET CLI tool (`releasegen`) for building, packagin
 
 - Build: `dotnet build src/ReleaseGen.slnx`. The solution file is `.slnx` (XML format), not `.sln`.
 - Tests: `dotnet test --project src/ReleaseGen.Tests/ReleaseGen.Tests.csproj`. Runs TUnit on Microsoft.Testing.Platform, selected by the root `global.json`. It is not VSTest, so VSTest-era options like `--logger trx` don't apply (reports land in `TestResults/` as `*.tunit-report.json`/`.html`).
-- CI (`.github/workflows/ci.yml`) runs restore, then `dotnet build src/ReleaseGen.slnx --configuration Release --no-restore`, then `dotnet test ... --no-build`. Match this order locally before opening a PR.
+- CI (`.github/workflows/ci.yml`) runs restore, then `dotnet build src/ReleaseGen.slnx --configuration Release --no-restore`, then `dotnet test --project src/ReleaseGen.Tests/ReleaseGen.Tests.csproj --configuration Release --no-build`. Match this order locally before opening a PR.
 
 ## Conventions and gotchas
 
 - Central Package Management: add or change package versions only in `src/Directory.Packages.props`; `PackageReference`s in `.csproj` files omit versions.
-- Target frameworks: all three projects multi-target `net10.0;net11.0` (with `Microsoft.Build` versioned per TFM in `src/Directory.Packages.props` — 18.9.6 on net10.0, current release on net11.0); `LangVersion` 14.
+- Target frameworks: all three projects multi-target `net10.0;net11.0` (with `Microsoft.Build` versioned per TFM in `src/Directory.Packages.props`, 18.9.6 on net10.0 and current release on net11.0); `LangVersion` 14.
 - `ReleaseGenLib` has `ImplicitUsings` **disabled**. Write explicit `using` statements after the namespace declaration. The CLI and test projects have implicit usings enabled.
 - Adding or renaming a manifest field requires updating `ManifestJsonContext` (source-generated `System.Text.Json` context with strict `UnmappedMemberHandling.Disallow`) alongside the model in `src/ReleaseGenLib/Models/`.
 - Versioning is static. The `<Version>` property in each packable `.csproj` is authoritative (MinVer was removed) and must be bumped manually before each release. Git tags do not drive package versions.
@@ -27,7 +27,8 @@ ReleaseGen is an opinionated .NET CLI tool (`releasegen`) for building, packagin
 
 ## Docs map
 
-- `docs/commands.md`, `docs/manifest-schema.md`, `docs/presets.md`, `docs/trusted-publishing.md`, `docs/stage-handoff.md`.
+- `docs/README.md` indexes the full set: `docs/commands.md`, `docs/manifest-schema.md`, `docs/presets.md`, `docs/trusted-publishing.md`, `docs/stage-handoff.md`, and `docs/single-file-rules.md`.
+- `skills/dotnet-releaser-to-releasegen-migration/SKILL.md`: the dotnet-releaser migration skill (with `references/mapping-table.md`).
 - `docs/single-file-rules.md`: single-file defaults are on for Unix-based OSes, but on Windows only when the target's archive format is zip; the manifest's `build.singleFile` key is the opt-out.
 - Use the domain vocabulary from `GLOSSARY.md` (Manifest, Stage, Chained run, Test gate, Build preset, Target) in code, tests, and issue text.
 

@@ -1,4 +1,4 @@
-# Decision Ledger — ReleaseGen dotnet-releaser parity
+# Decision Ledger: ReleaseGen dotnet-releaser parity
 
 ### [D001] - session goal
 
@@ -39,7 +39,7 @@
 
 - **Driver**: None.
 - **Resolved Answer**: "Adopt as an optional feature but preferably without tying it to GitHub specifically and preferably enabling git host agnostic support." / "Host agnostic core from (b) initially but with the pluggable host metadata providers to be added at a later date." / "(a)"
-- **Normalized Requirement**: ReleaseGen shall offer an optional git-host-agnostic changelog/release-notes generator that initially derives content from local git history and manual changelog files with no host API calls, writes local output only, and leaves a seam for pluggable host metadata providers to be added later.
+- **Normalized Requirement**: ReleaseGen shall offer an optional git-host-agnostic changelog/release-notes generator that initially derives content from local git history and manual changelog files with no host API calls, writes local output only, and allows pluggable host metadata providers to be added later.
 - **Constraints**: Optional (opt-in); initially host-agnostic local sources only (git history and manual changelog files); no host API calls in the initial scope; pluggable host metadata providers (GitHub, GitLab, etc.) are deferred to a later date with the host-agnostic core as the fallback default; local artifact output only, no Git-host publishing; no implementation this session.
 
 ### [D007] - GitHub release publishing and asset upload

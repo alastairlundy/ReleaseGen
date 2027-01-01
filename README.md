@@ -15,16 +15,17 @@ ReleaseGen is an opinionated .NET CLI for building, packaging, and publishing .N
 dotnet tool install ReleaseGen -g
 ```
 
-Requires a .NET SDK: for consumers, either the .NET 10 or the .NET 11 SDK is sufficient to run the tool; building ReleaseGen from source requires both. The tool command is `releasegen`. Running bare `releasegen` prints command help; no stage executes without an explicit verb.
+Requires a .NET SDK: for consumers, either the .NET 10 or the .NET 11 SDK is sufficient to run the tool; building ReleaseGen from source requires both. The tool command is `releasegen`. Running `releasegen` with no arguments prints command help; no stage executes without an explicit verb.
 
 ## Quickstart
 
 ```bash
-# 1. Write a minimal releasegen.json in the current directory
+# 1. Generate releasegen.json in the current directory: scans for .NET projects
+#    and seeds what it can classify (or pass --interactive for the questionnaire)
 releasegen init
 
-# 2. Edit releasegen.json: name your targets (projects and their artifact kinds),
-#    declare runtimeIdentifiers, and optionally add test and publish sections
+# 2. Review and edit releasegen.json: targets (projects and their artifact kinds),
+#    runtimeIdentifiers, and optional test and publish sections
 
 # 3. Run the pipeline the manifest names, in manifest order
 releasegen run
@@ -32,7 +33,7 @@ releasegen run
 
 Notes:
 
-- `init` is a one-shot command and takes no part in the chained run. It refuses to overwrite an existing manifest unless you pass `--overwrite`; `--preset <name>` seeds the manifest's
+- `init` is a one-shot command and takes no part in the chained run. By default it detects .NET projects and seeds targets and test projects, warning on classifications it cannot make; `--interactive` asks five questions and writes a tailored manifest instead. It refuses to overwrite an existing manifest unless you pass `--overwrite`; `--preset <name>` seeds the manifest's
   `build.preset` key.
 - `run` is the chained run. It executes the stages the manifest names in manifest order: build always, test when a test section is declared, and package and publish when targets declare package kinds. It aborts at the first failed stage and notes each skipped stage. The test outcome is carried to publish, so tests never run twice.
 - Each stage is also its own command: `releasegen build`, `releasegen test`, `releasegen package`, `releasegen publish`. All of them share the same manifest, discovered by walking up from the current directory.
@@ -43,7 +44,7 @@ Build output stays local under a `release/` directory; the only network destinat
 
 | Command | Purpose |
 |---|---|
-| `init` | Write a minimal manifest (one-shot) |
+| `init` | Generate a manifest, seeded from detected .NET projects or tailored with `--interactive` (one-shot) |
 | `build` | Publish release binaries per target and runtime identifier |
 | `test` | Run the projects the manifest's test section names |
 | `package` | Pack the package kinds each target declares |

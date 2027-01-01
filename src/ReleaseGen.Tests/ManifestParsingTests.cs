@@ -108,6 +108,34 @@ public class ManifestParsingTests
     }
 
     [Test]
+    public async Task An_explicit_null_publish_sources_field_fails_validation_with_a_manifest_error()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [], "publish": { "sources": null } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("Manifest validation failed");
+        await Assert.That(exception.Message).Contains("publish.sources");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
+    public async Task An_explicit_null_test_projects_field_fails_validation_with_a_manifest_error()
+    {
+        Manifest manifest = _loader.Parse(
+            """{ "targets": [], "test": { "projects": null } }""");
+
+        ManifestException exception = Capture.Exception<ManifestException>(
+            () => _loader.Validate(manifest, ManifestFileAtTemp()));
+
+        await Assert.That(exception.Message).Contains("Manifest validation failed");
+        await Assert.That(exception.Message).Contains("test.projects");
+        await Assert.That(exception.Message).Contains("null");
+    }
+
+    [Test]
     public async Task A_null_runtime_identifiers_field_fails_validation_with_a_manifest_error()
     {
         Manifest manifest = new()

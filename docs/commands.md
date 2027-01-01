@@ -1,6 +1,6 @@
 # Command reference
 
-ReleaseGen ships six commands: five stage commands plus the chained run. The tool command name is `releasegen`. Every command shares the global `--quiet` option, every stage command and the chained run also accept `--verbose`, and bare `releasegen` prints command help. No stage executes without an explicit verb.
+ReleaseGen ships six commands: the one-shot `init` command, four stage commands (`build`, `test`, `package`, `publish`), and the chained run `run`. The tool command name is `releasegen`. Every command shares the global `--quiet` option, every stage command and the chained run also accept `--verbose`, and running `releasegen` with no arguments prints command help. No stage executes without an explicit verb.
 
 ## Global behavior
 
@@ -103,7 +103,7 @@ An answer that does not parse prints the reason, and the same question is asked 
 
 The RID default is where `--interactive` reads the machine. The set always holds `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, and `osx-arm64`, and joins `osx-x64` when either clause of the union rule holds:
 
-- **the TFM clause.** some project under the root declares a TFM that pins a required platform version older than macOS 26 (for example `net10.0-macos.15`); a `-maccatalyst.N` pin is read the same way, with no translation between them. macOS (and iOS) dropped sequential majors at macOS 15, and 26 shipped in late 2025, 27 in late 2026, so every pin below 26 is a pre-jump version and every model year is at or above it; Mac Catalyst versions mirrored iOS before that jump and unified with macOS from 26 on. Only an explicit pin settles the clause. A TFM that names no such platform (`net10.0`, `net10.0-windows`) or names one without a version (`net10.0-macos`, `net10.0-maccatalyst`) states no required version, so it never satisfies this clause. The run checks the installed SDK's supported RIDs instead.
+- **the TFM clause.** some project under the root declares a TFM that pins a required platform version older than macOS 26 (for example `net10.0-macos.15`); a `-maccatalyst.N` pin is read the same way, with no translation between them. macOS (and iOS) dropped sequential majors at macOS 15, and 26 shipped in late 2025 and 27 in late 2026; every pin below 26 is a pre-jump version and every model year is at or above it. Mac Catalyst versions mirrored iOS before that jump and unified with macOS from 26 on. Only an explicit pin settles the clause. A TFM that names no such platform (`net10.0`, `net10.0-windows`) or names one without a version (`net10.0-macos`, `net10.0-maccatalyst`) states no required version; it never satisfies this clause. The run checks the installed SDK's supported RIDs instead.
 - **the installed-SDK clause.** any installed SDK's RID catalog (`sdk/<version>/RuntimeIdentifierGraph.json` under the dotnet root, declared via `DOTNET_ROOT` or derived from the running runtime) still lists `osx-x64`.
 
 The default set therefore depends on the machine. The installed SDK version and the TFMs the repository declares both change what Enter accepts here. `any-x64` and `any-arm64` are always offered but never default. They resolve to the zip-only archive rule everywhere ([absent-key defaults](manifest-schema.md#absent-key-defaults)).
@@ -180,7 +180,7 @@ releasegen package [--timeout <seconds>] [--dry-run] [--verbose]
 
 ## `publish`
 
-Pushes each target's declared package kinds with `dotnet nuget push` in Manifest target order to the resolved sources: the Manifest's `publish.sources`, or nuget.org when the list is empty. Before the first push the stage consults the test gate. A blocked outcome stops the stage before any network call, and an absent test section proceeds with a warning. A standalone `publish` consults the gate by running the test stage itself, so the gate cannot be bypassed by separate invocations. The full push list is collected before the first push, so a missing package fails the stage with no partial upload.
+Pushes each target's declared package kinds with `dotnet nuget push` in Manifest target order to the resolved sources: the Manifest's `publish.sources`, or nuget.org when the list is empty. Before the first push the stage consults the test gate. A blocked outcome stops the stage before any network call, and an absent test section proceeds with a warning. A standalone `publish` consults the gate by running the test stage itself; the gate cannot be bypassed by separate invocations. The full push list is collected before the first push; a missing package fails the stage with no partial upload.
 
 ```
 releasegen publish [--api-key <key>] [--skip-duplicate] [--timeout <seconds>] [--dry-run] [--verbose]
@@ -200,7 +200,7 @@ The key is redacted from console output. It reaches the spawned `dotnet nuget pu
 
 The skip decision resolves once per invocation, from the Manifest's [`publish.skipDuplicates`](manifest-schema.md#publish-section) key merged with `--skip-duplicate`, and both the dry-run plan and the real run consume that one result:
 
-- **The switch rides the push.** when the decision enables skipping, every `dotnet nuget push` gains `--skip-duplicate`. ReleaseGen performs no pre-check and never queries a source about an existing package id and version. The source alone judges duplicates, so a local-folder source and nuget.org may judge re-pushes differently.
+- **The switch goes on every push.** when the decision enables skipping, every `dotnet nuget push` gains `--skip-duplicate`. ReleaseGen performs no pre-check and never queries a source about an existing package id and version. The source alone judges duplicates, so a local-folder source and nuget.org may judge re-pushes differently.
 - **Skipped is not failed, and not pushed.** a push the source declares a duplicate counts as skipped instead of pushed, reports as a stage note naming the package and the source, and never fails the stage:
 
   ```
@@ -229,7 +229,7 @@ note: publish: dry run: source 'https://api.nuget.org/v3/index.json': resolved s
 
 ## `run`
 
-The chained run executes the stages the Manifest names in Manifest order: `build`, `test`, `packaging`, `publish` (the packaging Stage runs through the `package` command), aborting at the first failed stage and reporting each skipped unnamed stage with a console note. Stage selection follows the Manifest. Build always runs; test is named by a declared test section; packaging and publish are named by targets declaring package kinds. The test stage's gate outcome is carried to publish within the chain, so tests never run twice. Under `--dry-run` the chain forwards the flag to every named stage, so the report walks the whole pipeline stage by stage and writes nothing, printing each Stage's resolved `timeout:` line. Under `--verbose` the chain forwards that flag the same way, so every named stage runs in full detail. Stage-specific flags forward the same way: `--preset` reaches build, `--skip-duplicate` reaches publish, and `--timeout` reaches the Stage it names, so a chained run and a separate invocation of that stage command resolve one bound.
+The chained run executes the stages the Manifest names in Manifest order: `build`, `test`, `packaging`, `publish` (the packaging Stage runs through the `package` command), aborting at the first failed stage and reporting each skipped unnamed stage with a console note. Stage selection follows the Manifest. Build always runs; test is named by a declared test section; packaging and publish are named by targets declaring package kinds. The test stage's gate outcome is carried to publish within the chain; tests never run twice. Under `--dry-run` the chain forwards the flag to every named stage; the report walks the whole pipeline stage by stage and writes nothing, printing each Stage's resolved `timeout:` line. Under `--verbose` the chain forwards that flag the same way; every named stage runs in full detail. Stage-specific flags forward the same way: `--preset` and `--archive-timeout` reach build, `--skip-duplicate` reaches publish, and `--timeout` reaches the Stage it names; a chained run and a separate invocation of that stage command resolve the same bound.
 
 ```
 releasegen run [--preset <name>] [--skip-duplicate] [--timeout <stage>=<seconds>] [--archive-timeout <seconds>] [--dry-run] [--verbose]

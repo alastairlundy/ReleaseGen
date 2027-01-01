@@ -5,7 +5,7 @@ The Manifest is the root configuration file that drives every stage of a Release
 ## Strictness
 
 - Unknown fields fail parse with an error naming the field. A misspelled key fails loudly rather than silently dropping.
-- Required sections and target entries reject an explicit JSON `null` with a Manifest error instead of throwing `NullReferenceException`. A null target entry, `kinds` array, or `publish` section fails parse or validation.
+- Optional keys take their documented defaults when omitted, but a key that is present must carry a value: an explicit JSON `null` for `targets`, `build`, `publish`, a target entry, a target's `kinds`, `build.runtimeIdentifiers`, `test.projects`, `publish.sources`, or a target's `archiveFormats` fails parse or validation with a Manifest error instead of throwing `NullReferenceException`.
 - No inline comments by design.
 - **No secret ever lives here.** The Manifest has no key-bearing field, and a stray one fails the strict parse. API keys travel only through the `--api-key` option or the `NUGET_API_KEY`
   environment variable.
@@ -18,11 +18,11 @@ Keys are organized into one section per stage: `targets`, `build`, `test`, `publ
 
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
-| `targets` | array | Yes (may be empty) | The Manifest's targets: projects and their declared artifact kinds. |
-| `build` | object | Yes | The build section: preset, runtime identifiers, per-key flag overrides. |
+| `targets` | array | No (default `[]`) | The Manifest's targets: projects and their declared artifact kinds. Omit for an empty array; when present, provide an array of target objects (not `null`). |
+| `build` | object | No (default `{}`) | The build section: preset, runtime identifiers, per-key flag overrides. Omit for the defaults; when present, provide an object (not `null`). |
 | `test` | object | No | The test section. Absent means the test gate passes with a warning. |
-| `publish` | object | Yes | The publish section: NuGet source URLs and the standing answer for duplicate pushes. |
-| `packaging` | object | No | The packaging section: the packaging Stage's timeout. |
+| `publish` | object | No (default `{}`) | The publish section: NuGet source URLs and the standing answer for duplicate pushes. Omit for the defaults; when present, provide an object (not `null`). |
+| `packaging` | object | No (default `{}`) | The packaging section: the packaging Stage's timeout. Omit for the default; when present, provide an object (not `null`). |
 
 ### `targets` entries
 
@@ -58,9 +58,9 @@ The string and list spellings declare one format set for every rid of the target
 
 Every declared format must be known. An unknown value fails validation naming the target, the rid when it came from a map entry, the value, and the known formats. A format declared twice fails naming the target, the rid when applicable, the format, and the fix. Map keys must spell a rid exactly as it appears in `build.runtimeIdentifiers`; globs and prefixes are not keys. A key naming an undeclared rid fails validation naming the target, the key, the rid, the declared rid list, and the fix. A rid entry with an empty list fails validation naming the target, the rid, and the fix. Declare at least one format for the rid, declare `none` to archive nothing for that rid, or remove the entry so the rid uses the defaults below.
 
-A rid declared in `build.runtimeIdentifiers` but absent from a rid map falls back to the absent-key defaults below. The map is an override, not an exhaustive list, so a missing key never fails the parse. Two empty shapes also resolve to those defaults. A flat empty list (`"archiveFormats": []`) applies the defaults to every rid, as an absent key does. An empty object (`"archiveFormats": {}`) applies the defaults to every rid. An empty list inside the object is different. It names one rid and declares no formats for it, so validation rejects it. Use `none` for that rid to archive nothing, or omit the rid to keep the defaults. The key was named `archive` (single string only) in earlier releases. That name is a breaking rename and now fails strict parse like any unknown field.
+A rid declared in `build.runtimeIdentifiers` but absent from a rid map falls back to the absent-key defaults below. The map is an override, not an exhaustive list; a missing key never fails the parse. Two empty shapes also resolve to those defaults. A flat empty list (`"archiveFormats": []`) applies the defaults to every rid, as an absent key does. An empty object (`"archiveFormats": {}`) applies the defaults to every rid. An empty list inside the object is different. It names one rid and declares no formats for it; validation rejects it. Use `none` for that rid to archive nothing, or omit the rid to keep the defaults. The key was named `archive` (single string only) in earlier releases. That name is a breaking rename and now fails strict parse like any unknown field.
 
-`archiveName` names the archive stem, without the extension. `{project}` becomes the target project's file name without its extension, and `{rid}` becomes each runtime identifier. For example, `{rid}-{project}-release` with project `MyCli` and rid `linux-x64` writes `linux-x64-MyCli-release.zip`, or `.tar.gz` when that format produces the archive. An absent key keeps `{project}-{rid}`, so existing archive names do not change. Only `{project}` and `{rid}` are known. An unknown token fails validation naming the `archiveName` key and the token. The template must be a plain file name: non-empty, with no directory separators or rooted paths and no invalid file-name characters (`<`, `>`, `:`, `"`, `|`, `?`, `*`). The same rule applies to the resolved stem, so a runtime identifier carrying a separator fails validation too. When the Manifest declares more than one runtime identifier, a template without `{rid}` fails validation naming the target, the key, and the fix, because those rids would collide on one archive path. A single-rid target may omit `{rid}`. Two executables targets also may not resolve to the same stem for one runtime identifier; that fails validation naming both targets and the fix (include `{project}` or give each target a distinct template). Stale cleanup sweeps every archive extension under the resolved stem, so switching formats replaces the previous archives under that stem. Changing the template itself does not remove archives written under the previous stem: they remain in `release/` until removed by hand. Default-named archives keep the same behavior.
+`archiveName` names the archive stem, without the extension. `{project}` becomes the target project's file name without its extension, and `{rid}` becomes each runtime identifier. For example, `{rid}-{project}-release` with project `MyCli` and rid `linux-x64` writes `linux-x64-MyCli-release.zip`, or `.tar.gz` when that format produces the archive. An absent key keeps `{project}-{rid}`; existing archive names do not change. Only `{project}` and `{rid}` are known. An unknown token fails validation naming the `archiveName` key and the token. The template must be a plain file name: non-empty, with no directory separators or rooted paths and no invalid file-name characters (`<`, `>`, `:`, `"`, `|`, `?`, `*`). The same rule applies to the resolved stem; a runtime identifier carrying a separator fails validation too. When the Manifest declares more than one runtime identifier, a template without `{rid}` fails validation naming the target, the key, and the fix, because those rids would collide on one archive path. A single-rid target may omit `{rid}`. Two executables targets also may not resolve to the same stem for one runtime identifier; that fails validation naming both targets and the fix (include `{project}` or give each target a distinct template). Stale cleanup sweeps every archive extension under the resolved stem; switching formats replaces the previous archives under that stem. Changing the template itself does not remove archives written under the previous stem: they remain in `release/` until removed by hand. Default-named archives keep the same behavior.
 
 ### `extraFiles`
 
@@ -75,7 +75,7 @@ A rid declared in `build.runtimeIdentifiers` but absent from a rid map falls bac
 
 The second entry lands at `app.json` in the archive root. A destination uses forward slashes and stays relative: no rooted path, no `.` or `..` segments, no segment ending in a period or space, no NUL character, and no trailing slash. Two entries on one target cannot claim the same destination, including destinations defaulted from the source file name. One destination also cannot pass through another as a folder, because a path cannot be both a file and a directory in one archive. Destination comparison follows the target's archives: a target that produces an archive for a Windows rid compares destinations case-insensitively, and a target producing only non-Windows archives compares them exactly. An empty `source`, a source with no file name, or an invalid, repeated, or conflicting destination fails parse naming the target, the `extraFiles` key, and the offending value.
 
-The build stage checks each source both in a real run and in a dry run, for each rid that actually produces an archive; a rid resolving to `none` (or only to formats it cannot produce) has no archive and its extras are not checked. A missing source fails naming the target, the rid, the source path, and the fix. A destination that equals or passes through a publish-output file or another extra file's destination fails with the same error shape, under the rid's case policy. A destination equal to an empty publish-output directory, or above one, fails too; a destination beneath an empty directory is allowed. Empty publish-output directories travel into the archives as directory records, so a folder a publish creates to hold runtime state is not lost. Extra files go into the archives only. The per-rid folder at `release/<rid>/<project-name>/` keeps publish output alone, so the [stage handoff contract](stage-handoff.md) stays unchanged. Package-kind targets skip packing and source-existence checks for `extraFiles`, but parse-time validation still applies to every entry, including rejection of an empty `source`.
+The build stage checks each source both in a real run and in a dry run, for each rid that produces an archive; a rid resolving to `none` (or only to formats it cannot produce) has no archive and its extras are not checked. A missing source fails naming the target, the rid, the source path, and the fix. A destination that equals or passes through a publish-output file or another extra file's destination fails with the same error shape, under the rid's case policy. A destination equal to an empty publish-output directory, or above one, fails too; a destination beneath an empty directory is allowed. Empty publish-output directories travel into the archives as directory records; a folder a publish creates to hold runtime state is not lost. Extra files go into the archives only. The per-rid folder at `release/<rid>/<project-name>/` keeps publish output alone; the [stage handoff contract](stage-handoff.md) stays unchanged. Package-kind targets skip packing and source-existence checks for `extraFiles`, but parse-time validation still applies to every entry, including rejection of an empty `source`.
 
 ### Absent-key defaults
 
@@ -89,7 +89,7 @@ When a target declares no `archiveFormats` key, or when a rid is missing from a 
 
 A flat `archiveFormats` value overrides this table for every rid of the target. A rid-map form overrides only the rids it names; the remaining declared rids resolve from this table. Each resolved format produces one archive per (target, rid).
 
-`releasegen init` seeds the full default set explicitly for a target whose project is an executable, `"archiveFormats": ["zip", "tar.gz"]`, so the default is visible in the written file instead of hiding behind an absent key; trim the list to the rid OS family you actually declare. `tar.xz` is never seeded. See the [command reference](commands.md#init).
+`releasegen init` seeds the full default set explicitly for a target whose project is an executable, `"archiveFormats": ["zip", "tar.gz"]`, so the default is visible in the written file instead of hiding behind an absent key; trim the list to the rid OS family you declare. `tar.xz` is never seeded. See the [command reference](commands.md#init).
 
 ### `tar.xz` and Windows-family or portable rids
 
@@ -122,7 +122,7 @@ ReleaseGen never passes `PackAsTool` as a build switch. The project file stays a
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
 | `preset` | string | No | The global build preset key. One of the four [preset names](presets.md); absent or `none` means preset none. |
-| `runtimeIdentifiers` | string[] | Yes | The rid list: the build stage publishes once per rid with the Release configuration, and again per rid with Debug when `build.debug` is true. |
+| `runtimeIdentifiers` | string[] | No (default `[]`) | The rid list: the build stage publishes once per rid with the Release configuration, and again per rid with Debug when `build.debug` is true. Omit for an empty list; when present, provide an array of non-null strings (not `null`). |
 | `publishAot` | bool | No | Per-key override: publish AOT. |
 | `publishTrimmed` | bool | No | Per-key override: publish trimmed. |
 | `readyToRun` | bool | No | Per-key override: publish ready-to-run. |
@@ -140,7 +140,7 @@ The nullable bool keys are tri-state. Absent means the Manifest does not overrid
 
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
-| `projects` | string[] | Yes | The named test projects. Empty means the test stage runs `dotnet test -c Release` from the current directory. |
+| `projects` | string[] | No (default `[]`) | The named test projects. Omitted or empty means the test stage runs `dotnet test -c Release` from the current directory. When present, provide an array of strings (not `null`). |
 | `timeout` | int | No | The test Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
 
 Declaring this section arms the test gate. Publishing blocks when the test stage exits nonzero. Omitting it makes the gate pass by default with a warning.
@@ -149,7 +149,7 @@ Declaring this section arms the test gate. Publishing blocks when the test stage
 
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
-| `sources` | string[] | Yes | The NuGet source URLs to publish to. Empty means the nuget.org default. A blank entry fails with an error naming its position. |
+| `sources` | string[] | No (default `[]`) | The NuGet source URLs to publish to. Omitted or empty means the nuget.org default. When present, provide an array of strings (not `null`). A blank entry fails with an error naming its position. |
 | `skipDuplicates` | bool | No (default `false`) | The standing answer for duplicate pushes: `true` skips a push the source declares a duplicate instead of failing the stage. |
 | `timeout` | int | No | The publish Stage's timeout in whole seconds. See [Stage timeouts](#stage-timeouts). |
 

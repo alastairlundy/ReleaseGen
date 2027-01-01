@@ -432,6 +432,18 @@ public sealed class ManifestLoader : IManifestLoader
             throw new ManifestException(
                 $"Manifest validation failed: the 'publish' section in {ManifestFileName} is null; provide an object or omit the key.");
         }
+
+        if (manifest.Publish.Sources is null)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the 'publish.sources' field in {ManifestFileName} is null; provide an array of source URLs or omit the key.");
+        }
+
+        if (manifest.Test is not null && manifest.Test.Projects is null)
+        {
+            throw new ManifestException(
+                $"Manifest validation failed: the 'test.projects' field in {ManifestFileName} is null; provide an array of test project paths or omit the key.");
+        }
     }
 
     /// <summary>
