@@ -57,6 +57,7 @@ on any failure. See the [command reference](docs/commands.md) for flags and beha
 ## Documentation
 
 - [Changelog](CHANGELOG.md)
+- [Feature comparison](FEATURE_COMPARISON.md)
 - [Command reference](docs/commands.md)
 - [Manifest schema](docs/manifest-schema.md)
 - [Build presets](docs/presets.md)
