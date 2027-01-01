@@ -55,16 +55,14 @@ Confirm you have read and followed CONTRIBUTING.md
 ## Authorship
 
 <!--
-Declare how this pull request was produced so reviewers can assess
-trust and accountability. Check the option that applies.
+Check the option that matches how you produced this pull request.
 -->
 
-- [ ] This PR was written entirely by a human (no AI assistance)
-- [ ] This PR was Co-Authored by AI (the human author reviewed,
-      edited, and takes responsibility for the final code; commits
-      include the appropriate `Co-authored-by:` trailer(s))
+- [ ] A human wrote this PR with no AI assistance
+- [ ] AI co-authored this PR (the human author reviewed and edited the PR
+      and takes responsibility for the final code)
 
-If this PR was Co-Authored by AI, please also fill in the following:
+If AI co-authored this PR, fill in:
 
 - **AI agent used:** <!-- e.g. GitHub Copilot CLI, Cursor, Claude Code, Aider, ... -->
 - **AI model used:** <!-- e.g. GPT-6 Sol, Claude Opus 5.5, GLM-5.3 Flash, ... -->

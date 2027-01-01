@@ -60,18 +60,15 @@ behavior change.
 
 ## AI usage disclosure
 
-If you use AI tooling (Copilot, ChatGPT, Claude, etc.) to produce any part of a
-commit or pull request, **disclose it**:
+If AI tooling (Copilot, ChatGPT, Claude, etc.) helped write a pull request,
+disclose it in the pull request body:
 
-- In commit messages, note AI assistance with a `Co-authored-by` trailer. GitHub
-  attributes `Co-authored-by` trailers to GitHub user names, not display names.
-  Use the AI/bot account's GitHub username
-  (e.g. `Co-authored-by: your-bot <your-bot@users.noreply.github.com>`).
-- In the body of the pull request, disclose how much of the change was
-  AI-assisted and the nature of that assistance (e.g. which parts were
-  generated, refactored, or reviewed by AI), along with which LLM(s) was used.
+- Describe how much of the change was AI-assisted and what the assistance
+  involved (e.g. which parts were generated, refactored, or reviewed by AI),
+  along with which LLM(s) was used.
 
-Reviewers need this to calibrate review depth. Undisclosed AI-generated code may be rejected.
+Reviewers use this to decide how closely to check the change. Commit messages
+do not need an AI disclosure trailer.
 
 ## Pull requests
 
