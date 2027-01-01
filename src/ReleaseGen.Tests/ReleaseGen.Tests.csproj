@@ -10,6 +10,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+      <PackageReference Include="FsCheck" />
       <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
       <PackageReference Include="TUnit" />
     </ItemGroup>
